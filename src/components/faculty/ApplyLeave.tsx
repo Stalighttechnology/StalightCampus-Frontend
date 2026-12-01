@@ -240,6 +240,8 @@ const LeaveRequests = React.forwardRef<HTMLDivElement, any>((props, ref) => {
   const [targetRole, setTargetRole] = useState<string>('');
   const [selectedAlternateFaculty, setSelectedAlternateFaculty] = useState<string>('');
   const [selectedAlternateFaculties, setSelectedAlternateFaculties] = useState<string[]>([]);
+  const [perDayCoverage, setPerDayCoverage] = useState<boolean>(true);
+  const [perDayAssignments, setPerDayAssignments] = useState<Record<string, string>>({});
   const [colleagueSearchQuery, setColleagueSearchQuery] = useState<string>('');
   const [availableColleagues, setAvailableColleagues] = useState<ColleagueOption[]>([]);
   const [knownColleagues, setKnownColleagues] = useState<ColleagueOption[]>([]);
@@ -1207,12 +1209,36 @@ const LeaveRequests = React.forwardRef<HTMLDivElement, any>((props, ref) => {
       end_time: endTimeStr,
       is_half_day: leaveType === 'casual' ? isHalfDay : false,
       half_day_session: (leaveType === 'casual' && isHalfDay) ? halfDaySession : undefined,
-      alternate_faculty_id: (selectedAlternateFaculties.length > 0)
-        ? parseInt(selectedAlternateFaculties[0])
-        : ((selectedAlternateFaculty && selectedAlternateFaculty !== 'none') ? parseInt(selectedAlternateFaculty) : null),
-      alternate_faculty_ids: selectedAlternateFaculties.length > 0
-        ? selectedAlternateFaculties.map(id => parseInt(id))
-        : ((selectedAlternateFaculty && selectedAlternateFaculty !== 'none') ? [parseInt(selectedAlternateFaculty)] : []),
+      alternate_faculty_id: (() => {
+        const isMultiDay = Boolean(dateRange?.from && dateRange?.to && !isSameDay(dateRange.from, dateRange.to));
+        if (isMultiDay && perDayCoverage) {
+          const firstId = Object.entries(perDayAssignments)
+            .filter(([d, fid]) => Boolean(fid) && d >= startDateStr && d <= endDateStr)
+            .map(([, fid]) => fid)[0];
+          return firstId ? parseInt(firstId) : null;
+        }
+        return (selectedAlternateFaculties.length > 0)
+          ? parseInt(selectedAlternateFaculties[0])
+          : ((selectedAlternateFaculty && selectedAlternateFaculty !== 'none') ? parseInt(selectedAlternateFaculty) : null);
+      })(),
+      alternate_faculty_ids: (() => {
+        const isMultiDay = Boolean(dateRange?.from && dateRange?.to && !isSameDay(dateRange.from, dateRange.to));
+        if (isMultiDay && perDayCoverage) {
+          return Array.from(new Set(
+            Object.entries(perDayAssignments)
+              .filter(([d, fid]) => Boolean(fid) && d >= startDateStr && d <= endDateStr)
+              .map(([, fid]) => parseInt(fid))
+          ));
+        }
+        return selectedAlternateFaculties.length > 0
+          ? selectedAlternateFaculties.map(id => parseInt(id))
+          : ((selectedAlternateFaculty && selectedAlternateFaculty !== 'none') ? [parseInt(selectedAlternateFaculty)] : []);
+      })(),
+      alternate_faculty_schedule: (perDayCoverage && dateRange?.from && dateRange?.to && !isSameDay(dateRange.from, dateRange.to))
+        ? Object.entries(perDayAssignments)
+            .filter(([d, fid]) => Boolean(fid) && d >= startDateStr && d <= endDateStr)
+            .map(([date, fid]) => ({ date, faculty_id: parseInt(fid) }))
+        : undefined,
       od_purpose_category: leaveType === 'od' ? odPurposeCategory : undefined,
     };
 
@@ -2414,6 +2440,223 @@ const LeaveRequests = React.forwardRef<HTMLDivElement, any>((props, ref) => {
                   />
                 </div>
 
+                {/* Date Selection */}
+                {leaveType !== 'short_permission' ? (
+                  <div className="space-y-2">
+                    <Label className={`apply-leave-label ${theme === 'dark' ? 'text-foreground' : 'text-gray-900'}`}>
+                      {isHalfDay ? 'Leave Date (Single Day)' : 'Date Range'} <span className="text-red-500">*</span>
+                    </Label>
+                    <Popover>
+                      <PopoverTrigger asChild>
+                        <Button
+                          variant="outline"
+                          className={`apply-leave-input ${theme === 'dark' ? 'w-full justify-start text-left font-normal bg-background text-foreground border-border hover:bg-accent hover:text-foreground' : 'w-full justify-start text-left font-normal bg-white text-gray-900 border-gray-300 hover:bg-gray-100 hover:text-gray-900'}`}>
+                          <CalendarIcon className="mr-2 h-4 w-4" />
+                          <span className="truncate">
+                            {dateRange?.from ? (
+                              dateRange.to ? (
+                                <>
+                                  {format(dateRange.from, "PPP")} - {format(dateRange.to, "PPP")}
+                                </>
+                              ) : (
+                                format(dateRange.from, "PPP")
+                              )
+                            ) : (
+                              <span className={theme === 'dark' ? 'text-muted-foreground' : 'text-gray-500'}>Pick date range</span>
+                            )}
+                          </span>
+                        </Button>
+                      </PopoverTrigger>
+
+                      <PopoverContent
+                        className="calendar-popover-content w-auto p-0 bg-background text-foreground border-border shadow-xl"
+                        align="center"
+                        side="bottom"
+                        sideOffset={4}
+                      >
+                        <Calendar
+                          mode="range"
+                          selected={dateRange}
+                          onSelect={handleDateRangeChange}
+                          disabled={(date) => date < startOfToday}
+                          initialFocus
+                          className={theme === 'dark' ? 'rounded-md bg-background text-foreground [&_.rdp-day:hover]:bg-accent [&_.rdp-day_selected]:bg-primary [&_.rdp-day_selected]:text-primary-foreground [&_.rdp-day_disabled]:opacity-50 [&_.rdp-day_disabled]:cursor-not-allowed' : 'rounded-md bg-white text-gray-900 [&_.rdp-day:hover]:bg-gray-100 [&_.rdp-day_selected]:bg-blue-600 [&_.rdp-day_selected]:text-white [&_.rdp-day_disabled]:opacity-50 [&_.rdp-day_disabled]:cursor-not-allowed'}
+                        />
+                      </PopoverContent>
+                    </Popover>
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    <div className="space-y-2">
+                      <Label className={`apply-leave-label ${theme === 'dark' ? 'text-foreground' : 'text-gray-900'}`}>Permission Date <span className="text-red-500">*</span></Label>
+                      <Popover>
+                        <PopoverTrigger asChild>
+                          <Button
+                            variant="outline"
+                            className={`apply-leave-input ${theme === 'dark' ? 'w-full justify-start text-left font-normal bg-background text-foreground border-border hover:bg-accent hover:text-foreground' : 'w-full justify-start text-left font-normal bg-white text-gray-900 border-gray-300 hover:bg-gray-100 hover:text-gray-900'}`}>
+                            <CalendarIcon className="mr-2 h-4 w-4" />
+                            <span className="truncate">
+                              {permissionDate ? format(permissionDate, "PPP") : (
+                                <span className={theme === 'dark' ? 'text-muted-foreground' : 'text-gray-500'}>Select date</span>
+                              )}
+                            </span>
+                          </Button>
+                        </PopoverTrigger>
+                        <PopoverContent
+                          className="calendar-popover-content w-auto p-0 bg-background text-foreground border-border shadow-xl"
+                          align="center"
+                          side="bottom"
+                          sideOffset={4}
+                        >
+                          <Calendar
+                            mode="single"
+                            selected={permissionDate}
+                            onSelect={(d) => setPermissionDate(d)}
+                            disabled={(date) => date < startOfToday}
+                            initialFocus
+                            className={theme === 'dark' ? 'rounded-md bg-background text-foreground' : 'rounded-md bg-white text-gray-900'}
+                          />
+                        </PopoverContent>
+                      </Popover>
+                    </div>
+
+                    {/* Time Slots Selection */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between h-5">
+                          <Label className="text-xs font-semibold">Start Time <span className="text-red-500">*</span></Label>
+                        </div>
+                        <div className="flex gap-1.5 items-center">
+                          <Select
+                            value={startTimeParts.hour}
+                            onValueChange={(v) => {
+                              const newStart = { ...startTimeParts, hour: v };
+                              setStartTimeParts(newStart);
+                              const s24 = formatTime24h(v, newStart.minute, newStart.period);
+                              const [sH] = s24.split(':').map(Number);
+                              const maxH = leaveQuota?.short_permission_max_hours || 2;
+                              const endH24 = (sH + maxH) % 24;
+                              const period = endH24 >= 12 ? 'PM' : 'AM';
+                              let h12 = endH24 % 12;
+                              if (h12 === 0) h12 = 12;
+                              setEndTimeParts({
+                                hour: h12.toString().padStart(2, '0'),
+                                minute: newStart.minute,
+                                period
+                              });
+                            }}
+                          >
+                            <SelectTrigger className={`w-full h-9 text-xs ${theme === 'dark' ? 'bg-background border-border' : ''}`}>
+                              <SelectValue placeholder="HH" />
+                            </SelectTrigger>
+                            <SelectContent className={`max-h-[180px] ${theme === 'dark' ? 'bg-card border-border text-foreground' : ''}`}>
+                              {hoursOptions.map(h => (<SelectItem key={h} value={h}>{h}</SelectItem>))}
+                            </SelectContent>
+                          </Select>
+                          <span className="text-muted-foreground font-semibold px-0.5">:</span>
+                          <Select
+                            value={startTimeParts.minute}
+                            onValueChange={(v) => {
+                              setStartTimeParts({ ...startTimeParts, minute: v });
+                              setEndTimeParts(prev => ({ ...prev, minute: v }));
+                            }}
+                          >
+                            <SelectTrigger className={`w-full h-9 text-xs ${theme === 'dark' ? 'bg-background border-border' : ''}`}>
+                              <SelectValue placeholder="MM" />
+                            </SelectTrigger>
+                            <SelectContent className={`max-h-[180px] ${theme === 'dark' ? 'bg-card border-border text-foreground' : ''}`}>
+                              {minutesOptions.map(m => (<SelectItem key={m} value={m}>{m}</SelectItem>))}
+                            </SelectContent>
+                          </Select>
+                          <Select
+                            value={startTimeParts.period}
+                            onValueChange={(v) => {
+                              const newStart = { ...startTimeParts, period: v };
+                              setStartTimeParts(newStart);
+                              const s24 = formatTime24h(newStart.hour, newStart.minute, v);
+                              const [sH] = s24.split(':').map(Number);
+                              const maxH = leaveQuota?.short_permission_max_hours || 2;
+                              const endH24 = (sH + maxH) % 24;
+                              const period = endH24 >= 12 ? 'PM' : 'AM';
+                              let h12 = endH24 % 12;
+                              if (h12 === 0) h12 = 12;
+                              setEndTimeParts({
+                                hour: h12.toString().padStart(2, '0'),
+                                minute: newStart.minute,
+                                period
+                              });
+                            }}
+                          >
+                            <SelectTrigger className={`w-20 h-9 text-xs flex-shrink-0 ${theme === 'dark' ? 'bg-background border-border' : ''}`}>
+                              <SelectValue placeholder="AM/PM" />
+                            </SelectTrigger>
+                            <SelectContent className={theme === 'dark' ? 'bg-card border-border text-foreground' : ''}>
+                              <SelectItem value="AM">AM</SelectItem>
+                              <SelectItem value="PM">PM</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between h-5">
+                          <Label className="text-xs font-semibold">End Time <span className="text-red-500">*</span></Label>
+                          {(() => {
+                            const s24 = formatTime24h(startTimeParts.hour, startTimeParts.minute, startTimeParts.period);
+                            const e24 = formatTime24h(endTimeParts.hour, endTimeParts.minute, endTimeParts.period);
+                            const [sH, sM] = s24.split(':').map(Number);
+                            const [eH, eM] = e24.split(':').map(Number);
+                            const startM = sH * 60 + sM;
+                            const endM = eH * 60 + eM;
+                            const diff = (endM - startM) / 60;
+                            const maxH = leaveQuota?.short_permission_max_hours || 2;
+                            if (endM <= startM) {
+                              return <span className="text-[11px] text-amber-500 font-medium">Must be after start</span>;
+                            } else if (diff > maxH) {
+                              return <span className="text-[11px] text-red-500 font-medium">Exceeds {maxH}h ({diff.toFixed(1)}h)</span>;
+                            } else {
+                              return <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">Duration: {diff.toFixed(1)}h</span>;
+                            }
+                          })()}
+                        </div>
+                        <div className="flex gap-1.5 items-center">
+                          <Select
+                            value={endTimeParts.hour}
+                            onValueChange={(v) => {
+                              setEndTimeParts({ ...endTimeParts, hour: v });
+                            }}
+                          >
+                            <SelectTrigger className={`w-full h-9 text-xs ${theme === 'dark' ? 'bg-background border-border' : ''}`}>
+                              <SelectValue placeholder="HH" />
+                            </SelectTrigger>
+                            <SelectContent className={`max-h-[180px] ${theme === 'dark' ? 'bg-card border-border text-foreground' : ''}`}>
+                              {hoursOptions.map(h => (<SelectItem key={h} value={h}>{h}</SelectItem>))}
+                            </SelectContent>
+                          </Select>
+                          <span className="text-muted-foreground font-semibold">:</span>
+                          <Select value={endTimeParts.minute} onValueChange={(v) => setEndTimeParts({ ...endTimeParts, minute: v })}>
+                            <SelectTrigger className={`w-full h-9 text-xs ${theme === 'dark' ? 'bg-background border-border' : ''}`}>
+                              <SelectValue placeholder="MM" />
+                            </SelectTrigger>
+                            <SelectContent className={`max-h-[180px] ${theme === 'dark' ? 'bg-card border-border text-foreground' : ''}`}>
+                              {minutesOptions.map(m => (<SelectItem key={m} value={m}>{m}</SelectItem>))}
+                            </SelectContent>
+                          </Select>
+                          <Select value={endTimeParts.period} onValueChange={(v) => setEndTimeParts({ ...endTimeParts, period: v })}>
+                            <SelectTrigger className={`w-20 h-9 text-xs ${theme === 'dark' ? 'bg-background border-border' : ''}`}>
+                              <SelectValue placeholder="AM/PM" />
+                            </SelectTrigger>
+                            <SelectContent className={theme === 'dark' ? 'bg-card border-border text-foreground' : ''}>
+                              <SelectItem value="AM">AM</SelectItem>
+                              <SelectItem value="PM">PM</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 {/* Substitute Role & Assign To (Substitute Selection) */}
                 <div className="space-y-4 p-3.5 rounded-xl border bg-muted/20 border-border">
                   {/* Step 1: Select Substitute Role */}
@@ -2515,12 +2758,39 @@ const LeaveRequests = React.forwardRef<HTMLDivElement, any>((props, ref) => {
                           Assign To (Duty Coverage)
                         </Label>
                         <div className="flex items-center gap-2">
-                          {selectedAlternateFaculties.length > 0 && (
+                          {dateRange?.from && dateRange?.to && !isSameDay(dateRange.from, dateRange.to) ? (
+                            <div className="inline-flex rounded-md border border-border p-0.5 bg-muted/40">
+                              <button
+                                type="button"
+                                onClick={() => setPerDayCoverage(true)}
+                                className={`text-[11px] font-medium px-2 py-0.5 rounded transition-colors ${
+                                  perDayCoverage
+                                    ? 'bg-primary text-primary-foreground shadow-sm'
+                                    : 'text-muted-foreground hover:text-foreground'
+                                }`}
+                              >
+                                Per-Day Mode
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setPerDayCoverage(false)}
+                                className={`text-[11px] font-medium px-2 py-0.5 rounded transition-colors ${
+                                  !perDayCoverage
+                                    ? 'bg-background text-foreground shadow-sm'
+                                    : 'text-muted-foreground hover:text-foreground'
+                                }`}
+                              >
+                                Whole Range
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-muted-foreground">Multiple Selection</span>
+                          )}
+                          {(!dateRange?.from || !dateRange?.to || isSameDay(dateRange.from, dateRange.to) || !perDayCoverage) && selectedAlternateFaculties.length > 0 && (
                             <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20">
                               {selectedAlternateFaculties.length} selected
                             </span>
                           )}
-                          <span className="text-[11px] text-muted-foreground">Multiple Selection</span>
                         </div>
                       </div>
 
@@ -2557,6 +2827,56 @@ const LeaveRequests = React.forwardRef<HTMLDivElement, any>((props, ref) => {
                           return (
                             <div className={`p-3 rounded-lg border text-xs text-muted-foreground ${theme === 'dark' ? 'bg-muted/20 border-border' : 'bg-gray-50 border-gray-200'}`}>
                               No staff found for role "{targetRole.replace('_', ' ')}".
+                            </div>
+                          );
+                        }
+
+                        if (perDayCoverage && dateRange?.from && dateRange?.to && !isSameDay(dateRange.from, dateRange.to)) {
+                          const days: Date[] = [];
+                          const cur = new Date(dateRange.from);
+                          const end = new Date(dateRange.to);
+                          while (cur <= end && days.length < 31) {
+                            days.push(new Date(cur));
+                            cur.setDate(cur.getDate() + 1);
+                          }
+                          return (
+                            <div className={`space-y-2 p-3 rounded-lg border ${theme === 'dark' ? 'bg-muted/20 border-border' : 'bg-gray-50 border-gray-200'}`}>
+                              {days.map((d) => {
+                                const dateKey = format(d, 'yyyy-MM-dd');
+                                return (
+                                  <div key={dateKey} className="flex items-center justify-between gap-3">
+                                    <span className="text-xs font-medium min-w-[110px]">
+                                      {format(d, 'EEE, MMM dd')}
+                                    </span>
+                                    <Select
+                                      value={perDayAssignments[dateKey] || ''}
+                                      onValueChange={(val) =>
+                                        setPerDayAssignments((prev) => ({
+                                          ...prev,
+                                          [dateKey]: val,
+                                        }))
+                                      }
+                                    >
+                                      <SelectTrigger
+                                        className={`flex-1 h-8 text-xs ${
+                                          theme === 'dark'
+                                            ? 'bg-background border-border text-foreground'
+                                            : 'bg-white border-gray-300 text-gray-900'
+                                        }`}
+                                      >
+                                        <SelectValue placeholder="Select colleague..." />
+                                      </SelectTrigger>
+                                      <SelectContent>
+                                        {availableColleagues.map((col) => (
+                                          <SelectItem key={col.id} value={col.id.toString()}>
+                                            {col.name} ({col.role_display || col.role})
+                                          </SelectItem>
+                                        ))}
+                                      </SelectContent>
+                                    </Select>
+                                  </div>
+                                );
+                              })}
                             </div>
                           );
                         }
@@ -2871,223 +3191,6 @@ const LeaveRequests = React.forwardRef<HTMLDivElement, any>((props, ref) => {
                         })()}
                       </div>
                     )}
-                  </div>
-                )}
-
-                {/* Date Selection */}
-                {leaveType !== 'short_permission' ? (
-                  <div className="space-y-2">
-                    <Label className={`apply-leave-label ${theme === 'dark' ? 'text-foreground' : 'text-gray-900'}`}>
-                      {isHalfDay ? 'Leave Date (Single Day)' : 'Date Range'} <span className="text-red-500">*</span>
-                    </Label>
-                    <Popover>
-                      <PopoverTrigger asChild>
-                        <Button
-                          variant="outline"
-                          className={`apply-leave-input ${theme === 'dark' ? 'w-full justify-start text-left font-normal bg-background text-foreground border-border hover:bg-accent hover:text-foreground' : 'w-full justify-start text-left font-normal bg-white text-gray-900 border-gray-300 hover:bg-gray-100 hover:text-gray-900'}`}>
-                          <CalendarIcon className="mr-2 h-4 w-4" />
-                          <span className="truncate">
-                            {dateRange?.from ? (
-                              dateRange.to ? (
-                                <>
-                                  {format(dateRange.from, "PPP")} - {format(dateRange.to, "PPP")}
-                                </>
-                              ) : (
-                                format(dateRange.from, "PPP")
-                              )
-                            ) : (
-                              <span className={theme === 'dark' ? 'text-muted-foreground' : 'text-gray-500'}>Pick date range</span>
-                            )}
-                          </span>
-                        </Button>
-                      </PopoverTrigger>
-
-                      <PopoverContent
-                        className="calendar-popover-content w-auto p-0 bg-background text-foreground border-border shadow-xl"
-                        align="center"
-                        side="bottom"
-                        sideOffset={4}
-                      >
-                        <Calendar
-                          mode="range"
-                          selected={dateRange}
-                          onSelect={handleDateRangeChange}
-                          disabled={(date) => date < startOfToday}
-                          initialFocus
-                          className={theme === 'dark' ? 'rounded-md bg-background text-foreground [&_.rdp-day:hover]:bg-accent [&_.rdp-day_selected]:bg-primary [&_.rdp-day_selected]:text-primary-foreground [&_.rdp-day_disabled]:opacity-50 [&_.rdp-day_disabled]:cursor-not-allowed' : 'rounded-md bg-white text-gray-900 [&_.rdp-day:hover]:bg-gray-100 [&_.rdp-day_selected]:bg-blue-600 [&_.rdp-day_selected]:text-white [&_.rdp-day_disabled]:opacity-50 [&_.rdp-day_disabled]:cursor-not-allowed'}
-                        />
-                      </PopoverContent>
-                    </Popover>
-                  </div>
-                ) : (
-                  <div className="space-y-4">
-                    <div className="space-y-2">
-                      <Label className={`apply-leave-label ${theme === 'dark' ? 'text-foreground' : 'text-gray-900'}`}>Permission Date <span className="text-red-500">*</span></Label>
-                      <Popover>
-                        <PopoverTrigger asChild>
-                          <Button
-                            variant="outline"
-                            className={`apply-leave-input ${theme === 'dark' ? 'w-full justify-start text-left font-normal bg-background text-foreground border-border hover:bg-accent hover:text-foreground' : 'w-full justify-start text-left font-normal bg-white text-gray-900 border-gray-300 hover:bg-gray-100 hover:text-gray-900'}`}>
-                            <CalendarIcon className="mr-2 h-4 w-4" />
-                            <span className="truncate">
-                              {permissionDate ? format(permissionDate, "PPP") : (
-                                <span className={theme === 'dark' ? 'text-muted-foreground' : 'text-gray-500'}>Select date</span>
-                              )}
-                            </span>
-                          </Button>
-                        </PopoverTrigger>
-                        <PopoverContent
-                          className="calendar-popover-content w-auto p-0 bg-background text-foreground border-border shadow-xl"
-                          align="center"
-                          side="bottom"
-                          sideOffset={4}
-                        >
-                          <Calendar
-                            mode="single"
-                            selected={permissionDate}
-                            onSelect={(d) => setPermissionDate(d)}
-                            disabled={(date) => date < startOfToday}
-                            initialFocus
-                            className={theme === 'dark' ? 'rounded-md bg-background text-foreground' : 'rounded-md bg-white text-gray-900'}
-                          />
-                        </PopoverContent>
-                      </Popover>
-                    </div>
-
-                    {/* Time Slots Selection */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div className="space-y-1.5">
-                        <div className="flex items-center justify-between h-5">
-                          <Label className="text-xs font-semibold">Start Time <span className="text-red-500">*</span></Label>
-                        </div>
-                        <div className="flex gap-1.5 items-center">
-                          <Select
-                            value={startTimeParts.hour}
-                            onValueChange={(v) => {
-                              const newStart = { ...startTimeParts, hour: v };
-                              setStartTimeParts(newStart);
-                              const s24 = formatTime24h(v, newStart.minute, newStart.period);
-                              const [sH] = s24.split(':').map(Number);
-                              const maxH = leaveQuota?.short_permission_max_hours || 2;
-                              const endH24 = (sH + maxH) % 24;
-                              const period = endH24 >= 12 ? 'PM' : 'AM';
-                              let h12 = endH24 % 12;
-                              if (h12 === 0) h12 = 12;
-                              setEndTimeParts({
-                                hour: h12.toString().padStart(2, '0'),
-                                minute: newStart.minute,
-                                period
-                              });
-                            }}
-                          >
-                            <SelectTrigger className={`w-full h-9 text-xs ${theme === 'dark' ? 'bg-background border-border' : ''}`}>
-                              <SelectValue placeholder="HH" />
-                            </SelectTrigger>
-                            <SelectContent className={`max-h-[180px] ${theme === 'dark' ? 'bg-card border-border text-foreground' : ''}`}>
-                              {hoursOptions.map(h => (<SelectItem key={h} value={h}>{h}</SelectItem>))}
-                            </SelectContent>
-                          </Select>
-                          <span className="text-muted-foreground font-semibold px-0.5">:</span>
-                          <Select
-                            value={startTimeParts.minute}
-                            onValueChange={(v) => {
-                              setStartTimeParts({ ...startTimeParts, minute: v });
-                              setEndTimeParts(prev => ({ ...prev, minute: v }));
-                            }}
-                          >
-                            <SelectTrigger className={`w-full h-9 text-xs ${theme === 'dark' ? 'bg-background border-border' : ''}`}>
-                              <SelectValue placeholder="MM" />
-                            </SelectTrigger>
-                            <SelectContent className={`max-h-[180px] ${theme === 'dark' ? 'bg-card border-border text-foreground' : ''}`}>
-                              {minutesOptions.map(m => (<SelectItem key={m} value={m}>{m}</SelectItem>))}
-                            </SelectContent>
-                          </Select>
-                          <Select
-                            value={startTimeParts.period}
-                            onValueChange={(v) => {
-                              const newStart = { ...startTimeParts, period: v };
-                              setStartTimeParts(newStart);
-                              const s24 = formatTime24h(newStart.hour, newStart.minute, v);
-                              const [sH] = s24.split(':').map(Number);
-                              const maxH = leaveQuota?.short_permission_max_hours || 2;
-                              const endH24 = (sH + maxH) % 24;
-                              const period = endH24 >= 12 ? 'PM' : 'AM';
-                              let h12 = endH24 % 12;
-                              if (h12 === 0) h12 = 12;
-                              setEndTimeParts({
-                                hour: h12.toString().padStart(2, '0'),
-                                minute: newStart.minute,
-                                period
-                              });
-                            }}
-                          >
-                            <SelectTrigger className={`w-20 h-9 text-xs flex-shrink-0 ${theme === 'dark' ? 'bg-background border-border' : ''}`}>
-                              <SelectValue placeholder="AM/PM" />
-                            </SelectTrigger>
-                            <SelectContent className={theme === 'dark' ? 'bg-card border-border text-foreground' : ''}>
-                              <SelectItem value="AM">AM</SelectItem>
-                              <SelectItem value="PM">PM</SelectItem>
-                            </SelectContent>
-                          </Select>
-                        </div>
-                      </div>
-
-                      <div className="space-y-1.5">
-                        <div className="flex items-center justify-between h-5">
-                          <Label className="text-xs font-semibold">End Time <span className="text-red-500">*</span></Label>
-                          {(() => {
-                            const s24 = formatTime24h(startTimeParts.hour, startTimeParts.minute, startTimeParts.period);
-                            const e24 = formatTime24h(endTimeParts.hour, endTimeParts.minute, endTimeParts.period);
-                            const [sH, sM] = s24.split(':').map(Number);
-                            const [eH, eM] = e24.split(':').map(Number);
-                            const startM = sH * 60 + sM;
-                            const endM = eH * 60 + eM;
-                            const diff = (endM - startM) / 60;
-                            const maxH = leaveQuota?.short_permission_max_hours || 2;
-                            if (endM <= startM) {
-                              return <span className="text-[11px] text-amber-500 font-medium">Must be after start</span>;
-                            } else if (diff > maxH) {
-                              return <span className="text-[11px] text-red-500 font-medium">Exceeds {maxH}h ({diff.toFixed(1)}h)</span>;
-                            } else {
-                              return <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">Duration: {diff.toFixed(1)}h</span>;
-                            }
-                          })()}
-                        </div>
-                        <div className="flex gap-1.5 items-center">
-                          <Select
-                            value={endTimeParts.hour}
-                            onValueChange={(v) => {
-                              setEndTimeParts({ ...endTimeParts, hour: v });
-                            }}
-                          >
-                            <SelectTrigger className={`w-full h-9 text-xs ${theme === 'dark' ? 'bg-background border-border' : ''}`}>
-                              <SelectValue placeholder="HH" />
-                            </SelectTrigger>
-                            <SelectContent className={`max-h-[180px] ${theme === 'dark' ? 'bg-card border-border text-foreground' : ''}`}>
-                              {hoursOptions.map(h => (<SelectItem key={h} value={h}>{h}</SelectItem>))}
-                            </SelectContent>
-                          </Select>
-                          <span className="text-muted-foreground font-semibold">:</span>
-                          <Select value={endTimeParts.minute} onValueChange={(v) => setEndTimeParts({ ...endTimeParts, minute: v })}>
-                            <SelectTrigger className={`w-full h-9 text-xs ${theme === 'dark' ? 'bg-background border-border' : ''}`}>
-                              <SelectValue placeholder="MM" />
-                            </SelectTrigger>
-                            <SelectContent className={`max-h-[180px] ${theme === 'dark' ? 'bg-card border-border text-foreground' : ''}`}>
-                              {minutesOptions.map(m => (<SelectItem key={m} value={m}>{m}</SelectItem>))}
-                            </SelectContent>
-                          </Select>
-                          <Select value={endTimeParts.period} onValueChange={(v) => setEndTimeParts({ ...endTimeParts, period: v })}>
-                            <SelectTrigger className={`w-20 h-9 text-xs ${theme === 'dark' ? 'bg-background border-border' : ''}`}>
-                              <SelectValue placeholder="AM/PM" />
-                            </SelectTrigger>
-                            <SelectContent className={theme === 'dark' ? 'bg-card border-border text-foreground' : ''}>
-                              <SelectItem value="AM">AM</SelectItem>
-                              <SelectItem value="PM">PM</SelectItem>
-                            </SelectContent>
-                          </Select>
-                        </div>
-                      </div>
-                    </div>
                   </div>
                 )}
 
