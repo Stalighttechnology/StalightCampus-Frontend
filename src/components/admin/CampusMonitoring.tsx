@@ -51,7 +51,6 @@ import {
   Search, 
   Loader2, 
   Wifi, 
-  RefreshCw, 
   CheckCircle2,
   Radio,
   Building2,
@@ -166,16 +165,6 @@ export default function CampusMonitoring() {
     }
   };
 
-  const handleRefresh = () => {
-    fetchActiveSession();
-    // Reset audit reports filter back to initial state
-    setStartDate("");
-    setEndDate("");
-    setReports([]);
-    setPage(1);
-    setTotalPages(1);
-  };
-
   useEffect(() => {
     fetchActiveSession();
 
@@ -253,10 +242,6 @@ export default function CampusMonitoring() {
             Real-time geofence scanner tracking faculty location events.
           </p>
         </div>
-        <Button variant="outline" size="sm" onClick={handleRefresh} disabled={loading} className="w-full sm:w-auto">
-          <RefreshCw className={`w-4 h-4 mr-2 ${loading ? 'animate-spin' : ''}`} />
-          Refresh
-        </Button>
       </div>
 
       <Tabs defaultValue="live" className="w-full space-y-6">
