@@ -336,6 +336,7 @@ const LeaveRequests = React.forwardRef<HTMLDivElement, any>((props, ref) => {
   const [renominateBranch, setRenominateBranch] = useState<string>('');
   const [newColleagueId, setNewColleagueId] = useState<string>('');
   const [renominateColleagueIds, setRenominateColleagueIds] = useState<string[]>([]);
+  const [renominatingAssignmentId, setRenominatingAssignmentId] = useState<number | null>(null);
   const [renominateSearchQuery, setRenominateSearchQuery] = useState<string>('');
   const [renominatingLoading, setRenominatingLoading] = useState<boolean>(false);
   const [renominateColleagues, setRenominateColleagues] = useState<ColleagueOption[]>([]);
@@ -764,12 +765,27 @@ const LeaveRequests = React.forwardRef<HTMLDivElement, any>((props, ref) => {
     const targetIds = renominateColleagueIds.length > 0 ? renominateColleagueIds : (newColleagueId ? [newColleagueId] : []);
     if (targetIds.length === 0) return;
 
+    const confirmResult = await MySwal.fire({
+      title: 'Confirm Nomination?',
+      text: 'Are you sure you want to nominate this colleague as your substitute?',
+      icon: 'question',
+      showCancelButton: true,
+      confirmButtonText: 'Yes, Confirm & Nominate',
+      cancelButtonText: 'Cancel',
+      confirmButtonColor: theme === 'dark' ? 'hsl(var(--primary))' : '#7c3aed',
+      cancelButtonColor: theme === 'dark' ? '#3f3f46' : '#6b7280',
+      background: theme === 'dark' ? '#1c1c1e' : '#ffffff',
+      color: theme === 'dark' ? '#ffffff' : '#000000'
+    });
+    if (!confirmResult.isConfirmed) return;
+
     setRenominatingLoading(true);
     try {
       const res = await renominateAlternateFaculty({
         leave_id: selectedLeaveForFlow.id,
         alternate_faculty_id: targetIds[0],
-        alternate_faculty_ids: targetIds
+        alternate_faculty_ids: targetIds,
+        ...(renominatingAssignmentId ? { assignment_id: renominatingAssignmentId } : {})
       } as any);
       if (res.success) {
         await MySwal.fire({
@@ -788,22 +804,47 @@ const LeaveRequests = React.forwardRef<HTMLDivElement, any>((props, ref) => {
         const newColleaguesObj = pool.filter(c => targetIds.includes(String(c.id)));
         const newNames = newColleaguesObj.length > 0 ? newColleaguesObj.map(c => c.name).join(', ') : 'Nominated Colleague(s)';
 
-        const newAssignments = newColleaguesObj.map(c => ({
+        const existingSubs = selectedLeaveForFlow.substitute_assignments || [];
+        let updatedAssignments = newColleaguesObj.map(c => ({
           id: c.id,
           name: c.name,
           role: c.role,
           status: 'PENDING'
         }));
 
+        if (renominatingAssignmentId && existingSubs.length > 0 && newColleaguesObj.length > 0) {
+          const replacement = newColleaguesObj[0];
+          let replaced = false;
+          updatedAssignments = existingSubs.map((sub) => {
+            if (!replaced && sub.id === renominatingAssignmentId) {
+              replaced = true;
+              return {
+                ...sub,
+                id: replacement.id,
+                name: replacement.name,
+                role: replacement.role,
+                status: 'PENDING',
+                remarks: undefined,
+                acted_at: undefined,
+              };
+            }
+            return sub;
+          });
+        }
+
+        const updatedNames = updatedAssignments.map(a => a.name).join(', ') || newNames;
+        const acceptedCount = updatedAssignments.filter(a => a.status === 'ACCEPTED').length;
+        setRenominatingAssignmentId(null);
+
         setSelectedLeaveForFlow(prev => prev ? ({
           ...prev,
-          alternate_faculty_name: newNames,
+          alternate_faculty_name: updatedNames,
           alternate_duty_status: 'PENDING',
           alternate_duty_acted_at: undefined,
           alternate_duty_remarks: undefined,
-          substitute_assignments: newAssignments,
-          total_substitutes: newAssignments.length,
-          accepted_substitutes: 0,
+          substitute_assignments: updatedAssignments,
+          total_substitutes: updatedAssignments.length,
+          accepted_substitutes: acceptedCount,
           current_stage: 'alternate_duty',
           status: 'Pending'
         }) : null);
@@ -814,8 +855,8 @@ const LeaveRequests = React.forwardRef<HTMLDivElement, any>((props, ref) => {
           alternate_duty_status: 'PENDING',
           alternate_duty_acted_at: undefined,
           alternate_duty_remarks: undefined,
-          substitute_assignments: newAssignments,
-          total_substitutes: newAssignments.length,
+          substitute_assignments: updatedAssignments,
+          total_substitutes: updatedAssignments.length,
           accepted_substitutes: 0,
           current_stage: 'alternate_duty',
           status: 'Pending'
@@ -3602,7 +3643,12 @@ const LeaveRequests = React.forwardRef<HTMLDivElement, any>((props, ref) => {
 
         {/* Detailed Approval Flow & Reason Modal */}
         <Dialog open={!!selectedLeaveForFlow} onOpenChange={(open) => !open && setSelectedLeaveForFlow(null)}>
-          <DialogContent className={theme === 'dark' ? 'bg-card text-foreground border border-border max-w-[95%] sm:max-w-xl mx-auto rounded-xl p-5 sm:p-6 max-h-[90vh] overflow-y-auto' : 'bg-white text-gray-900 border border-gray-200 max-w-[95%] sm:max-w-xl mx-auto rounded-xl p-5 sm:p-6 max-h-[90vh] overflow-y-auto'}>
+          <DialogContent
+            onInteractOutside={(e) => {
+              if (document.querySelector('.swal2-container')) e.preventDefault();
+            }}
+            className={theme === 'dark' ? 'bg-card text-foreground border border-border max-w-[95%] sm:max-w-xl mx-auto rounded-xl p-5 sm:p-6 max-h-[90vh] overflow-y-auto' : 'bg-white text-gray-900 border border-gray-200 max-w-[95%] sm:max-w-xl mx-auto rounded-xl p-5 sm:p-6 max-h-[90vh] overflow-y-auto'}
+          >
             <DialogHeader>
               <div className="flex items-center justify-between gap-2 pr-4">
                 <DialogTitle className="sm:text-lg font-semibold flex items-center gap-2 w-full">
@@ -3732,6 +3778,9 @@ const LeaveRequests = React.forwardRef<HTMLDivElement, any>((props, ref) => {
                                           </span>
                                         )}
                                       </div>
+                                      <div className="text-[10px] text-muted-foreground mt-0.5">
+                                        Date: {sub.duty_date || (sub as any).date || (selectedLeaveForFlow.from === selectedLeaveForFlow.to ? selectedLeaveForFlow.from : `${selectedLeaveForFlow.from} to ${selectedLeaveForFlow.to}`)}
+                                      </div>
                                       {sub.acted_at && (
                                         <div className="text-[10px] text-muted-foreground mt-0.5">
                                           Responded: {sub.acted_at}
@@ -3752,6 +3801,19 @@ const LeaveRequests = React.forwardRef<HTMLDivElement, any>((props, ref) => {
                                     }`}>
                                       {sub.status}
                                     </span>
+                                    {!isSubAcc && (selectedLeaveForFlow.alternate_duty_status === 'DECLINED' ||
+                                      (selectedLeaveForFlow.current_stage === 'alternate_duty' && selectedLeaveForFlow.status === 'Pending')) && (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setRenominatingAssignmentId(sub.id);
+                                            handleStartRenominating();
+                                          }}
+                                          className="text-[10px] font-semibold text-primary hover:underline shrink-0 ml-1"
+                                        >
+                                          Change
+                                        </button>
+                                    )}
                                   </div>
                                 );
                               })}
@@ -3784,17 +3846,7 @@ const LeaveRequests = React.forwardRef<HTMLDivElement, any>((props, ref) => {
                           {(selectedLeaveForFlow.alternate_duty_status === 'DECLINED' ||
                             (selectedLeaveForFlow.current_stage === 'alternate_duty' && selectedLeaveForFlow.status === 'Pending')) && (
                               <div className="mt-3 pt-2.5 border-t border-border/40">
-                                {!isRenominating ? (
-                                  <Button
-                                    size="sm"
-                                    variant="outline"
-                                    onClick={handleStartRenominating}
-                                    className="text-xs h-7 px-2.5 font-semibold text-primary border-primary/30 hover:bg-primary/5 flex items-center gap-1.5"
-                                  >
-                                    <UserCheck className="w-3.5 h-3.5" />
-                                    {selectedLeaveForFlow.alternate_duty_status === 'DECLINED' ? 'Change / Re-nominate Colleague(s)' : 'Change Nominated Colleague(s)'}
-                                  </Button>
-                                ) : (
+                                {!isRenominating ? null : (
                                 <div className="space-y-3 p-3 rounded-lg bg-muted/20 border border-border">
                                   <div className="flex items-center justify-between pb-1 border-b border-border/40">
                                     <Label className="text-xs font-semibold text-foreground">
@@ -3936,116 +3988,37 @@ const LeaveRequests = React.forwardRef<HTMLDivElement, any>((props, ref) => {
                                           });
                                         }
                                         setRenominateColleagueIds(prev => {
-                                          const next = prev.includes(idStr)
-                                            ? prev.filter(x => x !== idStr)
-                                            : [...prev, idStr];
+                                          const next = prev.includes(idStr) ? [] : [idStr];
                                           setNewColleagueId(next[0] || '');
                                           return next;
                                         });
                                       };
 
                                       return (
-                                        <div className="space-y-2">
-                                          {/* Selected colleagues chips/badges */}
-                                          {renominateColleagueIds.length > 0 && (
-                                            <div className="flex flex-wrap gap-1.5 pb-1.5 border-b border-border/60">
-                                              {renominateColleagueIds.map((idStr) => {
-                                                const col = knownRenominateColleagues.find((c) => c.id.toString() === idStr) || renominateColleagues.find((c) => c.id.toString() === idStr);
-                                                const displayName = col
-                                                  ? (col.branch_name ? `${col.name.replace(/\s*\([^)]*\)\s*$/, '')} (${col.branch_name})` : col.name)
-                                                  : `Colleague #${idStr}`;
-                                                return (
-                                                  <span
-                                                    key={idStr}
-                                                    className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-medium border shadow-2xs transition-all ${
-                                                      theme === 'dark'
-                                                        ? 'bg-primary/20 text-primary-foreground border-primary/30 text-sky-200'
-                                                        : 'bg-primary/10 text-primary border-primary/20'
-                                                    }`}
-                                                  >
-                                                    <UserCheck className="w-3 h-3 text-primary shrink-0" />
-                                                    <span className="truncate max-w-[170px]" title={col?.name || displayName}>
-                                                      {displayName}
-                                                    </span>
-                                                    <button
-                                                      type="button"
-                                                      onClick={() => toggleRenomColleague(idStr)}
-                                                      className="ml-0.5 hover:opacity-80 rounded-full p-0.5 transition cursor-pointer"
-                                                      title="Remove"
-                                                    >
-                                                      <X className="w-2.5 h-2.5" />
-                                                    </button>
-                                                  </span>
-                                                );
-                                              })}
-                                            </div>
-                                          )}
-
-                                          {/* Search & Clear All */}
-                                          <div className="flex items-center gap-1.5">
-                                            <div className="relative flex-1">
-                                              <Search className="w-3 h-3 absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground" />
-                                              <Input
-                                                type="text"
-                                                placeholder="Search colleague..."
-                                                value={renominateSearchQuery}
-                                                onChange={(e) => setRenominateSearchQuery(e.target.value)}
-                                                className={`h-7 pl-7 text-[11px] ${theme === 'dark' ? 'bg-background border-border' : 'bg-white border-gray-300'}`}
-                                              />
-                                              {renominateSearchQuery && (
-                                                <button
-                                                  type="button"
-                                                  onClick={() => setRenominateSearchQuery('')}
-                                                  className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                                                >
-                                                  <X className="w-2.5 h-2.5" />
-                                                </button>
-                                              )}
-                                            </div>
-                                            {renominateColleagueIds.length > 0 && (
-                                              <Button
-                                                type="button"
-                                                variant="ghost"
-                                                size="sm"
-                                                onClick={() => {
-                                                  setRenominateColleagueIds([]);
-                                                  setNewColleagueId('');
-                                                }}
-                                                className="h-7 text-[11px] px-2 text-rose-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 shrink-0"
-                                              >
-                                                Clear All
-                                              </Button>
-                                            )}
-                                          </div>
-
-                                          {/* Checkbox List */}
-                                          <div className={`max-h-36 overflow-y-auto rounded border divide-y ${theme === 'dark' ? 'bg-background border-border divide-border' : 'bg-white border-gray-200 divide-gray-100'}`}>
-                                            {filteredRenomPool.length === 0 ? (
-                                              <div className="p-2 text-center text-[11px] text-muted-foreground">
-                                                {validRenomPool.length === 0 ? 'No colleagues found for this role/branch' : `No colleagues match "${renominateSearchQuery}"`}
-                                              </div>
-                                            ) : (
-                                              filteredRenomPool.map((c) => {
-                                                const isChecked = renominateColleagueIds.includes(String(c.id));
-                                                return (
-                                                  <label
-                                                    key={c.id}
-                                                    className={`flex items-center gap-2 p-2 cursor-pointer text-xs transition-colors hover:bg-muted/40 ${
-                                                      isChecked ? (theme === 'dark' ? 'bg-primary/10' : 'bg-primary/5 font-medium') : ''
-                                                    }`}
-                                                  >
-                                                    <Checkbox
-                                                      checked={isChecked}
-                                                      onCheckedChange={() => toggleRenomColleague(String(c.id))}
-                                                      className="shrink-0"
-                                                    />
-                                                    <span className="truncate flex-1 text-foreground">{c.name}</span>
-                                                  </label>
-                                                );
-                                              })
-                                            )}
-                                          </div>
-                                        </div>
+                                        <Select
+                                          value={renominateColleagueIds[0] || undefined}
+                                          onValueChange={(val) => {
+                                            const found = renominateColleagues.find((c) => c.id.toString() === val) || knownRenominateColleagues.find((c) => c.id.toString() === val);
+                                            if (found) {
+                                              setKnownRenominateColleagues((prev) =>
+                                                prev.some((c) => c.id.toString() === val) ? prev : [...prev, found]
+                                              );
+                                            }
+                                            setRenominateColleagueIds([val]);
+                                            setNewColleagueId(val);
+                                          }}
+                                        >
+                                          <SelectTrigger className={`h-8 text-xs ${theme === 'dark' ? 'bg-card border-border' : 'bg-white'}`}>
+                                            <SelectValue placeholder="Select colleague..." />
+                                          </SelectTrigger>
+                                          <SelectContent className={`max-h-[220px] ${theme === 'dark' ? 'bg-card border-border text-foreground' : ''}`}>
+                                            {renominateColleagues.map((c) => (
+                                              <SelectItem key={c.id} value={c.id.toString()} className="text-xs">
+                                                {c.name}{c.role ? ` (${c.role})` : ''}
+                                              </SelectItem>
+                                            ))}
+                                          </SelectContent>
+                                        </Select>
                                       );
                                     })()}
                                   </div>
