@@ -280,6 +280,7 @@ const HODLeavesManagement = ({ setError, toast, userRole }: HODLeavesManagementP
               od_completion_verified: Boolean(leave.od_completion_verified),
               current_stage: leave.current_stage,
               alternate_faculty_name: leave.alternate_faculty_name,
+              substitute_assignments: leave.substitute_assignments || [],
               alternate_duty_status: leave.alternate_duty_status,
               alternate_duty_remarks: leave.alternate_duty_remarks,
               hod_approval_status: leave.hod_approval_status,
@@ -1003,7 +1004,15 @@ const HODLeavesManagement = ({ setError, toast, userRole }: HODLeavesManagementP
                           <td className="py-4 px-2 md:px-4 text-left">
                             <div className={`font-medium text-sm ${theme === 'dark' ? 'text-foreground' : 'text-gray-900'}`}>{leave.title}</div>
                             {renderLeaveCategoryBadge(leave.leave_type, leave.is_half_day, leave.half_day_session, leave.od_purpose_category)}
-                            {leave.alternate_faculty_name && (
+                            {(leave as any).substitute_assignments?.length > 0 ? (
+                              <div className="mt-1 space-y-0.5">
+                                {(leave as any).substitute_assignments.map((sa: any, i: number) => (
+                                  <div key={i} className="text-[11px] text-muted-foreground">
+                                    Sub: <span className="font-medium text-foreground">{sa.name}</span> ({sa.status}){sa.duty_date ? ` (${sa.duty_date})` : ''}
+                                  </div>
+                                ))}
+                              </div>
+                            ) : leave.alternate_faculty_name && (
                               <div className="text-[11px] text-muted-foreground mt-1">
                                 Sub: <span className="font-medium text-foreground">{leave.alternate_faculty_name}</span> ({leave.alternate_duty_status})
                               </div>

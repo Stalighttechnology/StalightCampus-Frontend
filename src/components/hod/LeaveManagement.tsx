@@ -332,6 +332,7 @@ const LeaveManagement = () => {
           od_completion_verified: Boolean(req.od_completion_verified),
           od_purpose_category: req.od_purpose_category || null,
           alternate_faculty_name: req.alternate_faculty_name,
+          substitute_assignments: req.substitute_assignments || [],
           alternate_duty_status: req.alternate_duty_status,
           hod_approval_status: req.hod_approval_status,
           hod_reviewed_by_name: req.hod_reviewed_by_name,
@@ -693,7 +694,15 @@ const LeaveManagement = () => {
                           </span>
                         )}
                       </div>
-                      {row.alternate_faculty_name && (
+                      {(row as any).substitute_assignments?.length > 0 ? (
+                        <div className="mt-1 space-y-0.5">
+                          {(row as any).substitute_assignments.map((sa: any, i: number) => (
+                            <div key={i} className="text-[11px] text-muted-foreground">
+                              Sub: <span className="font-medium text-foreground">{sa.name}</span> ({sa.status}){sa.duty_date ? ` (${sa.duty_date})` : ''}
+                            </div>
+                          ))}
+                        </div>
+                      ) : row.alternate_faculty_name && (
                         <div className="text-[11px] text-muted-foreground mt-1">
                           Sub: <span className="font-medium text-foreground">{row.alternate_faculty_name}</span> ({row.alternate_duty_status})
                         </div>
@@ -843,7 +852,15 @@ const LeaveManagement = () => {
                         <td className="py-4 px-2 md:px-4 text-left">
                           <div className={`font-medium text-sm ${theme === 'dark' ? 'text-foreground' : 'text-gray-900'}`}>{row.title}</div>
                           {renderLeaveCategoryBadge(row.leave_type, row.is_half_day, row.half_day_session, row.od_purpose_category)}
-                          {row.alternate_faculty_name && (
+                          {(row as any).substitute_assignments?.length > 0 ? (
+                            <div className="mt-1 space-y-0.5">
+                              {(row as any).substitute_assignments.map((sa: any, i: number) => (
+                                <div key={i} className="text-[11px] text-muted-foreground">
+                                  Sub: <span className="font-medium text-foreground">{sa.name}</span> ({sa.status}){sa.duty_date ? ` (${sa.duty_date})` : ''}
+                                </div>
+                              ))}
+                            </div>
+                          ) : row.alternate_faculty_name && (
                             <div className="text-[11px] text-muted-foreground mt-1">
                               Sub: <span className="font-medium text-foreground">{row.alternate_faculty_name}</span> ({row.alternate_duty_status})
                             </div>
