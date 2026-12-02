@@ -34,7 +34,9 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>This app requires camera access to take profile photos and capture attachments.</string>
+	<string>This app requires camera access to take profile photos, capture attachments, and monitor proctored MCQ exams.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>This app requires microphone access for live audio monitoring during proctored MCQ exams.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 	<string>Stalight Campus uses your location to monitor the configured campus boundary and detect campus entry or exit events even when the app is not in use, enabling real-time out-of-bounds safety alerts.</string>
 	<key>NSLocationAlwaysUsageDescription</key>

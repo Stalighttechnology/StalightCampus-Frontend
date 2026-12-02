@@ -59,8 +59,10 @@
     <!-- Permissions -->
     <uses-permission android:name="android.permission.INTERNET" />
 
-    <!-- Camera & Storage -->
+    <!-- Camera, Microphone & Storage -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
     <!-- Location — required for native OS GeofencingClient -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
