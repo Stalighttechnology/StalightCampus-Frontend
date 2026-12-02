@@ -33,6 +33,7 @@ import CampusLocationManager from "../dean/CampusLocationManager";
 import ScheduleMeeting from "../common/ScheduleMeeting";
 import StaffTaskTracker from "../common/StaffTaskTracker";
 import ComplianceReports from "../admin/ComplianceReports";
+import HODMCQTests from "../hod/HODMCQTests";
 import { InventoryHub } from "../inventory/InventoryHub";
 import CollegeDetailsPage from "../college_details/CollegeDetailsPage";
 import CollegeIssuedItemsPage from "../issued_items/CollegeIssuedItemsPage";
@@ -107,6 +108,8 @@ const OrgAdminDashboard = ({ user, setPage }: OrgAdminDashboardProps) => {
         return <AdminFacultyAttendanceView />;
       case "exams":
         return <DeanExams isReadOnly={true} />;
+      case "mcq-tests":
+        return <HODMCQTests />;
       case "faculty":
         return <DeanFacultyProfile isReadOnly={true} />;
       case "finance":

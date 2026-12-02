@@ -47,6 +47,7 @@ import { PrincipalFieldVisitsView } from "../admin/PrincipalFieldVisitsView";
 import LowAttendance from "../hod/LowAttendance";
 import SportsWellnessPage from "../sports_wellness/SportsWellnessPage";
 import AuditoriumManagement from "../admin/AuditoriumManagement";
+import HODMCQTests from "../hod/HODMCQTests";
 
 import {
   Users,
@@ -331,6 +332,8 @@ const AdminDashboard = ({ user, setPage }: AdminDashboardProps) => {
         return <InventoryHub role={user?.role || "principal"} />;
       case "auditoriums":
         return <AuditoriumManagement />;
+      case "mcq-tests":
+        return <HODMCQTests />;
       case "external-links":
         return <ExternalLinksPage userRole={user?.role || "principal"} />;
       default:

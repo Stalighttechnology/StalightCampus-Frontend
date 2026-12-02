@@ -24,12 +24,23 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../ui/dialog";
-import { SkeletonList } from "../ui/skeleton";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "../ui/alert-dialog";
+import { Skeleton, SkeletonList } from "../ui/skeleton";
 import { MCQQuestionBreakdown } from "../common/MCQQuestionBreakdown";
 import { MCQMonitoringLogs } from "../common/MCQMonitoringLogs";
 import {
   Plus,
   ClipboardCheck,
+  Building2,
   Search,
   Eye,
   Trash2,
@@ -75,24 +86,39 @@ const HODMCQTests: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<"history" | "create" | "results">("history");
 
-  // Progressive Metadata + per-semester cache
+  // Progressive Metadata + per-branch & per-semester cache
+  const [batches, setBatches] = useState<any[]>([]);
   const [branches, setBranches] = useState<any[]>([]);
   const [selectedBranch, setSelectedBranch] = useState("");
   const [semesters, setSemesters] = useState<any[]>([]);
   const [sections, setSections] = useState<any[]>([]);
   const [subjects, setSubjects] = useState<any[]>([]);
+  const branchCacheRef = React.useRef<Record<string, any[]>>({});
   const semCacheRef = React.useRef<Record<string, { sections: any[]; subjects: any[] }>>({});
   const skipNextBranchFetchRef = React.useRef(false);
+  const [loadingMeta, setLoadingMeta] = useState(true);
+  const [loadingSemesters, setLoadingSemesters] = useState(false);
+  const [loadingSemDetails, setLoadingSemDetails] = useState(false);
+  const [openHistoryBranch, setOpenHistoryBranch] = useState(false);
+  const [openHistorySem, setOpenHistorySem] = useState(false);
+  const [openCreateSem, setOpenCreateSem] = useState(false);
+  const [openCreateSubject, setOpenCreateSubject] = useState(false);
+  const [openCreateSection, setOpenCreateSection] = useState(false);
+  const pendingOpenRef = React.useRef<"history_sem" | "create_sem" | "create_subject" | null>(null);
 
   // History list & filters
   const [tests, setTests] = useState<any[]>([]);
   const [loadingTests, setLoadingTests] = useState(true);
+  const [filterBatch, setFilterBatch] = useState("all");
+  const [filterBranch, setFilterBranch] = useState("all");
   const [filterSem, setFilterSem] = useState("all");
   const [filterSubject, setFilterSubject] = useState("all");
   const [filterStatus, setFilterStatus] = useState("all");
   const [filterPattern, setFilterPattern] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [page, setPage] = useState(1);
+  const [refreshTick, setRefreshTick] = useState(0);
   const [pagination, setPagination] = useState<any>(null);
 
   // Create test form
@@ -126,8 +152,10 @@ const HODMCQTests: React.FC = () => {
   const [resPage, setResPage] = useState(1);
   const [resPagination, setResPagination] = useState<any>(null);
   const [resSearch, setResSearch] = useState("");
+  const [debouncedResSearch, setDebouncedResSearch] = useState("");
   const [resStatus, setResStatus] = useState("all");
   const [resSection, setResSection] = useState("all");
+  const [resBatch, setResBatch] = useState("all");
   const [resWindowMode, setResWindowMode] = useState("all");
 
   // Student drill-down modal
@@ -135,33 +163,55 @@ const HODMCQTests: React.FC = () => {
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailData, setDetailData] = useState<any>(null);
 
-  // Step 1: Load branches (and semesters in 1 call if HOD has a single branch)
+  // Action confirmation dialog (Delete / Publish / Close / Edit)
+  const [confirmAction, setConfirmAction] = useState<{
+    type: "delete" | "publish" | "close" | "edit";
+    test: any;
+  } | null>(null);
+  const [actionBusy, setActionBusy] = useState(false);
+
+  // Step 1: Load batches + branches (and semesters in 1 call if HOD has a single branch)
   useEffect(() => {
     (async () => {
+      setLoadingMeta(true);
       try {
         const res = await fetchHODMCQMetadata();
         if (res.success) {
+          setBatches(res.batches || []);
           const branchList = res.branches || [];
           setBranches(branchList);
           if (res.semesters?.length) {
             setSemesters(res.semesters);
           }
           if (branchList.length === 1) {
+            const bId = String(branchList[0].id);
             if (res.semesters?.length) {
+              branchCacheRef.current[bId] = res.semesters;
               skipNextBranchFetchRef.current = true;
             }
-            setSelectedBranch(String(branchList[0].id));
+            setSelectedBranch(bId);
+            setFilterBranch(bId);
           }
         }
       } catch {
         toast({ variant: "destructive", title: "Error", description: "Failed to load academic metadata." });
+      } finally {
+        setLoadingMeta(false);
       }
     })();
   }, []);
 
-  // Step 2: Load semesters only when switching branches (multi-branch HODs)
+  // Active branch for progressive semester loading (Create/Edit uses selectedBranch; History uses filterBranch)
+  const activeBranchId =
+    activeTab === "create"
+      ? selectedBranch
+      : filterBranch !== "all"
+        ? filterBranch
+        : selectedBranch;
+
+  // Step 2: Load & cache semesters when activeBranchId changes
   useEffect(() => {
-    if (!selectedBranch) {
+    if (!activeBranchId) {
       setSemesters([]);
       return;
     }
@@ -169,17 +219,41 @@ const HODMCQTests: React.FC = () => {
       skipNextBranchFetchRef.current = false;
       return;
     }
+    const cachedSems = branchCacheRef.current[activeBranchId];
+    if (cachedSems) {
+      setSemesters(cachedSems);
+      if (pendingOpenRef.current === "history_sem") {
+        pendingOpenRef.current = null;
+        setTimeout(() => setOpenHistorySem(true), 60);
+      } else if (pendingOpenRef.current === "create_sem") {
+        pendingOpenRef.current = null;
+        setTimeout(() => setOpenCreateSem(true), 60);
+      }
+      return;
+    }
     (async () => {
+      setLoadingSemesters(true);
       try {
-        const res = await fetchHODMCQMetadata({ branch_id: selectedBranch });
+        const res = await fetchHODMCQMetadata({ branch_id: activeBranchId });
         if (res.success) {
-          setSemesters(res.semesters || []);
+          const sems = res.semesters || [];
+          branchCacheRef.current[activeBranchId] = sems;
+          setSemesters(sems);
+          if (pendingOpenRef.current === "history_sem") {
+            pendingOpenRef.current = null;
+            setTimeout(() => setOpenHistorySem(true), 60);
+          } else if (pendingOpenRef.current === "create_sem") {
+            pendingOpenRef.current = null;
+            setTimeout(() => setOpenCreateSem(true), 60);
+          }
         }
       } catch {
         toast({ variant: "destructive", title: "Error", description: `Failed to load ${semTerm.toLowerCase()}s.` });
+      } finally {
+        setLoadingSemesters(false);
       }
     })();
-  }, [selectedBranch]);
+  }, [activeBranchId]);
 
   // Step 3: Progressively load & cache sections + subjects for the active semester only
   const activeSemesterId =
@@ -201,12 +275,17 @@ const HODMCQTests: React.FC = () => {
     if (cached) {
       setSections(cached.sections);
       setSubjects(cached.subjects);
+      if (pendingOpenRef.current === "create_subject") {
+        pendingOpenRef.current = null;
+        setTimeout(() => setOpenCreateSubject(true), 60);
+      }
       return;
     }
     (async () => {
+      setLoadingSemDetails(true);
       try {
         const res = await fetchHODMCQMetadata({
-          branch_id: selectedBranch || undefined,
+          branch_id: activeBranchId || undefined,
           semester_id: activeSemesterId,
         });
         if (res.success) {
@@ -215,24 +294,52 @@ const HODMCQTests: React.FC = () => {
           semCacheRef.current[activeSemesterId] = { sections: nextSec, subjects: nextSub };
           setSections(nextSec);
           setSubjects(nextSub);
+          if (pendingOpenRef.current === "create_subject") {
+            pendingOpenRef.current = null;
+            setTimeout(() => setOpenCreateSubject(true), 60);
+          }
         }
       } catch {
         // Ignore transient filter fetch error
+      } finally {
+        setLoadingSemDetails(false);
       }
     })();
-  }, [activeSemesterId, selectedBranch]);
+  }, [activeSemesterId]);
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(searchQuery), 300);
+    return () => clearTimeout(t);
+  }, [searchQuery]);
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedResSearch(resSearch), 300);
+    return () => clearTimeout(t);
+  }, [resSearch]);
+
+  const hasRequiredHistoryFilters =
+    Boolean(filterSem && filterSem !== "all") &&
+    (branches.length <= 1 || (Boolean(filterBranch) && filterBranch !== "all"));
 
   const loadTests = useCallback(async () => {
+    if (!hasRequiredHistoryFilters) {
+      setTests([]);
+      setPagination(null);
+      setLoadingTests(false);
+      return;
+    }
     setLoadingTests(true);
     try {
       const res = await fetchHODMCQTests({
         page,
         page_size: 10,
+        batch_id: filterBatch,
+        branch_id: filterBranch,
         semester_id: filterSem,
         subject_id: filterSubject,
         status: filterStatus,
         exam_pattern: filterPattern,
-        search: searchQuery,
+        search: debouncedSearch,
       });
       if (res.success) {
         setTests(res.tests || []);
@@ -241,14 +348,14 @@ const HODMCQTests: React.FC = () => {
     } finally {
       setLoadingTests(false);
     }
-  }, [page, filterSem, filterSubject, filterStatus, filterPattern, searchQuery]);
+  }, [hasRequiredHistoryFilters, page, refreshTick, filterBatch, filterBranch, filterSem, filterSubject, filterStatus, filterPattern, debouncedSearch]);
 
   useEffect(() => {
     loadTests();
   }, [loadTests]);
 
   const loadResults = useCallback(async () => {
-    if (!selectedTest) return;
+    if (!selectedTest || activeTab !== "results") return;
     setLoadingResults(true);
     try {
       const res = await fetchHODMCQTestResults(selectedTest.id, {
@@ -256,8 +363,9 @@ const HODMCQTests: React.FC = () => {
         page_size: 15,
         status: resStatus,
         section_id: resSection,
+        batch_id: resBatch,
         window_mode: resWindowMode,
-        search: resSearch,
+        search: debouncedResSearch,
       });
       if (res.success) {
         setAttempts(res.attempts || []);
@@ -266,11 +374,11 @@ const HODMCQTests: React.FC = () => {
     } finally {
       setLoadingResults(false);
     }
-  }, [selectedTest, resPage, resStatus, resSection, resWindowMode, resSearch]);
+  }, [selectedTest, activeTab, resPage, resStatus, resSection, resBatch, resWindowMode, debouncedResSearch]);
 
   useEffect(() => {
-    if (activeTab === "results" && selectedTest) loadResults();
-  }, [activeTab, selectedTest, loadResults]);
+    loadResults();
+  }, [loadResults]);
 
   const handleQuestionCountChange = (val: string) => {
     setQuestionCount(val);
@@ -424,10 +532,15 @@ const HODMCQTests: React.FC = () => {
           title: editingTestId ? "Test Updated!" : publishNow ? "Test Published!" : "Saved as Draft",
           description: `${res.test.title} (${res.test.total_questions} questions).`,
         });
+        if (res.test?.branch_id) setFilterBranch(String(res.test.branch_id));
+        if (res.test?.semester_id) setFilterSem(String(res.test.semester_id));
+        setFilterSubject("all");
+        setFilterStatus("all");
+        setFilterPattern("all");
         resetForm();
         setActiveTab("history");
         setPage(1);
-        loadTests();
+        setRefreshTick((t) => t + 1);
       } else {
         toast({ variant: "destructive", title: "Error", description: res.message || "Failed to save test." });
       }
@@ -453,6 +566,26 @@ const HODMCQTests: React.FC = () => {
       loadTests();
     } else {
       toast({ variant: "destructive", title: "Error", description: res.message || "Failed to delete test." });
+    }
+  };
+
+  const handleConfirmAction = async () => {
+    if (!confirmAction || actionBusy) return;
+    const { type, test } = confirmAction;
+    setActionBusy(true);
+    try {
+      if (type === "delete") {
+        await handleDeleteTest(test.id);
+      } else if (type === "publish") {
+        await handleStatusChange(test.id, "published");
+      } else if (type === "close") {
+        await handleStatusChange(test.id, "closed");
+      } else if (type === "edit") {
+        await handleEditTest(test.id);
+      }
+      setConfirmAction(null);
+    } finally {
+      setActionBusy(false);
     }
   };
 
@@ -514,7 +647,7 @@ const HODMCQTests: React.FC = () => {
             <CardHeader className="pb-3">
               <CardTitle className="text-base">Filter Tests</CardTitle>
             </CardHeader>
-            <CardContent className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3">
+            <CardContent className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
               <div className="relative">
                 <Search className="w-4 h-4 absolute left-3 top-3 text-muted-foreground" />
                 <Input
@@ -525,29 +658,99 @@ const HODMCQTests: React.FC = () => {
                 />
               </div>
 
-              <Select value={filterSem} onValueChange={(v) => { setFilterSem(v); setFilterSubject("all"); setPage(1); }}>
-                <SelectTrigger><SelectValue placeholder={`All ${semTerm}s`} /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All {semTerm}s</SelectItem>
-                  {semesters.map((s) => (
-                    <SelectItem key={s.id} value={String(s.id)}>
-                      {semTerm} {s.number} ({s.branch_name})
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              {loadingMeta ? (
+                <Skeleton className="h-10 w-full" />
+              ) : batches.length > 0 && (
+                <Select
+                  value={filterBatch}
+                  onValueChange={(v) => {
+                    setFilterBatch(v);
+                    setPage(1);
+                    if (branches.length > 1 && (!filterBranch || filterBranch === "all")) {
+                      setTimeout(() => setOpenHistoryBranch(true), 60);
+                    } else if (filterSem === "all") {
+                      setTimeout(() => setOpenHistorySem(true), 60);
+                    }
+                  }}
+                >
+                  <SelectTrigger><SelectValue placeholder="All Batches" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All Batches</SelectItem>
+                    {batches.map((b) => (
+                      <SelectItem key={b.id} value={String(b.id)}>Batch {b.name}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
 
-              <Select value={filterSubject} onValueChange={(v) => { setFilterSubject(v); setPage(1); }} disabled={filterSem === "all"}>
-                <SelectTrigger><SelectValue placeholder={filterSem === "all" ? `Select ${semTerm} first` : "All Subjects"} /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All Subjects</SelectItem>
-                  {filteredHistorySubjects.map((sub) => (
-                    <SelectItem key={sub.id} value={String(sub.id)}>
-                      {sub.name} ({sub.subject_code})
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              {loadingMeta ? (
+                <Skeleton className="h-10 w-full" />
+              ) : branches.length > 1 && (
+                <Select
+                  open={openHistoryBranch}
+                  onOpenChange={setOpenHistoryBranch}
+                  value={filterBranch}
+                  onValueChange={(v) => {
+                    setFilterBranch(v);
+                    setFilterSem("all");
+                    setFilterSubject("all");
+                    setPage(1);
+                    if (v !== "all") {
+                      pendingOpenRef.current = "history_sem";
+                    }
+                  }}
+                >
+                  <SelectTrigger><SelectValue placeholder="Select Branch" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All Branches</SelectItem>
+                    {branches.map((b) => (
+                      <SelectItem key={b.id} value={String(b.id)}>{b.name}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+
+              {loadingSemesters ? (
+                <Skeleton className="h-10 w-full" />
+              ) : (
+                <Select
+                  open={openHistorySem}
+                  onOpenChange={setOpenHistorySem}
+                  value={filterSem}
+                  onValueChange={(v) => {
+                    setFilterSem(v);
+                    setFilterSubject("all");
+                    setPage(1);
+                  }}
+                  disabled={branches.length > 1 && filterBranch === "all"}
+                >
+                  <SelectTrigger><SelectValue placeholder={branches.length > 1 && filterBranch === "all" ? "Select Branch first" : `Select ${semTerm}`} /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All {semTerm}s</SelectItem>
+                    {semesters.map((s) => (
+                      <SelectItem key={s.id} value={String(s.id)}>
+                        {semTerm} {s.number} ({s.branch_name})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+
+              {loadingSemDetails ? (
+                <Skeleton className="h-10 w-full" />
+              ) : (
+                <Select value={filterSubject} onValueChange={(v) => { setFilterSubject(v); setPage(1); }} disabled={filterSem === "all"}>
+                  <SelectTrigger><SelectValue placeholder={filterSem === "all" ? `Select ${semTerm} first` : "All Subjects"} /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All Subjects</SelectItem>
+                    {filteredHistorySubjects.map((sub) => (
+                      <SelectItem key={sub.id} value={String(sub.id)}>
+                        {sub.name} ({sub.subject_code})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
 
               <Select value={filterPattern} onValueChange={(v) => { setFilterPattern(v); setPage(1); }}>
                 <SelectTrigger><SelectValue placeholder="All Patterns" /></SelectTrigger>
@@ -573,7 +776,29 @@ const HODMCQTests: React.FC = () => {
 
           <Card className={cardCls}>
             <CardContent className="p-0">
-              {loadingTests ? (
+              {loadingMeta || loadingSemesters ? (
+                <div className="p-6"><SkeletonList items={4} /></div>
+              ) : !hasRequiredHistoryFilters ? (
+                <div className={`flex flex-col items-center justify-center py-20 px-4 rounded-lg border-2 border-dashed ${theme === "dark" ? "border-border bg-card/30" : "border-gray-200 bg-gray-50/50"}`}>
+                  <div className={`p-4 rounded-full mb-4 ${theme === "dark" ? "bg-primary/10" : "bg-primary/5"}`}>
+                    {branches.length > 1 && (!filterBranch || filterBranch === "all") ? (
+                      <Building2 className="w-10 h-10 text-primary opacity-60" />
+                    ) : (
+                      <ClipboardCheck className="w-10 h-10 text-primary opacity-60" />
+                    )}
+                  </div>
+                  <h3 className={`text-lg font-semibold mb-2 ${theme === "dark" ? "text-foreground" : "text-gray-900"}`}>
+                    {branches.length > 1 && (!filterBranch || filterBranch === "all")
+                      ? "Select a Branch"
+                      : `Select a ${semTerm}`}
+                  </h3>
+                  <p className={`text-center max-w-sm text-sm ${theme === "dark" ? "text-muted-foreground" : "text-gray-500"}`}>
+                    {branches.length > 1 && (!filterBranch || filterBranch === "all")
+                      ? "Please select a branch from the dropdown above to view and manage its MCQ tests."
+                      : `Please select a ${semTerm.toLowerCase()} from the dropdown above to view and manage its MCQ tests.`}
+                  </p>
+                </div>
+              ) : loadingTests ? (
                 <div className="p-6"><SkeletonList items={4} /></div>
               ) : tests.length === 0 ? (
                 <div className="p-12 text-center text-muted-foreground">
@@ -606,6 +831,11 @@ const HODMCQTests: React.FC = () => {
                           <Badge variant="outline" className="uppercase whitespace-nowrap">
                             {t.exam_pattern} (+{t.marks_per_question} / -{t.negative_marks})
                           </Badge>
+                          {t.created_by_name && (
+                            <Badge variant="outline" className="whitespace-nowrap border-primary/40 bg-primary/5 text-primary">
+                              By {t.created_by_name}{t.created_by_role ? ` (${t.created_by_role.toUpperCase()})` : ""}
+                            </Badge>
+                          )}
                           {t.enable_monitoring && (
                             <Badge variant="secondary" className="gap-1 whitespace-nowrap">
                               <ShieldCheck className="w-3 h-3 text-primary" />
@@ -613,24 +843,25 @@ const HODMCQTests: React.FC = () => {
                             </Badge>
                           )}
                           <span className="text-muted-foreground whitespace-nowrap">
-                            {t.submitted_count}/{t.attempt_count} submitted · Avg: <b>{t.avg_score}/{t.max_score}</b>
+                            {t.submitted_count} / {t.attempt_count} submitted · Avg:{" "}
+                            <b>{t.submitted_count > 0 && t.avg_score !== null ? `${t.avg_score} / ${t.max_score}` : "—"}</b>
                           </span>
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2 pt-1">
-                          <Button size="sm" variant="outline" disabled={loadingEdit} onClick={() => handleEditTest(t.id)}>
+                          <Button size="sm" variant="outline" disabled={loadingEdit} onClick={() => setConfirmAction({ type: "edit", test: t })}>
                             <Pencil className="w-3.5 h-3.5 mr-1" /> Edit
                           </Button>
                           <Button size="sm" variant="outline" onClick={() => { setSelectedTest(t); setResPage(1); setActiveTab("results"); }}>
                             <Eye className="w-3.5 h-3.5 mr-1" /> Results
                           </Button>
                           {t.status === "draft" && (
-                            <Button size="sm" onClick={() => handleStatusChange(t.id, "published")}>Publish</Button>
+                            <Button size="sm" onClick={() => setConfirmAction({ type: "publish", test: t })}>Publish</Button>
                           )}
                           {t.status === "published" && (
-                            <Button size="sm" variant="secondary" onClick={() => handleStatusChange(t.id, "closed")}>Close</Button>
+                            <Button size="sm" variant="secondary" onClick={() => setConfirmAction({ type: "close", test: t })}>Close</Button>
                           )}
-                          <Button size="sm" variant="ghost" className="text-destructive ml-auto" onClick={() => handleDeleteTest(t.id)}>
+                          <Button size="sm" variant="ghost" className="text-destructive ml-auto" onClick={() => setConfirmAction({ type: "delete", test: t })}>
                             <Trash2 className="w-4 h-4" />
                           </Button>
                         </div>
@@ -656,7 +887,14 @@ const HODMCQTests: React.FC = () => {
                         {tests.map((t) => (
                           <TableRow key={t.id}>
                             <TableCell>
-                              <div className="font-semibold">{t.title}</div>
+                              <div className="font-semibold flex flex-wrap items-center gap-1.5">
+                                <span>{t.title}</span>
+                                {t.created_by_name && (
+                                  <Badge variant="outline" className="text-[10px] font-normal whitespace-nowrap border-primary/40 bg-primary/5 text-primary">
+                                    By {t.created_by_name}{t.created_by_role ? ` · ${t.created_by_role.toUpperCase()}` : ""}
+                                  </Badge>
+                                )}
+                              </div>
                               <div className="text-xs text-muted-foreground">
                                 {t.subject_name} ({t.subject_code}) · {t.total_questions} Qs · {t.duration_minutes}m
                               </div>
@@ -683,7 +921,11 @@ const HODMCQTests: React.FC = () => {
                             </TableCell>
                             <TableCell className="whitespace-nowrap">
                               <div className="text-xs font-medium">{t.submitted_count} / {t.attempt_count} submitted</div>
-                              <div className="text-xs text-muted-foreground">Avg: {t.avg_score} / {t.max_score}</div>
+                              <div className="text-xs text-muted-foreground">
+                                {t.submitted_count > 0 && t.avg_score !== null
+                                  ? `Avg: ${t.avg_score} / ${t.max_score}`
+                                  : "Avg: —"}
+                              </div>
                             </TableCell>
                             <TableCell className="whitespace-nowrap">
                               <Badge variant={t.status === "published" ? "default" : t.status === "closed" ? "secondary" : "outline"} className="capitalize whitespace-nowrap">
@@ -695,7 +937,7 @@ const HODMCQTests: React.FC = () => {
                                 size="sm"
                                 variant="outline"
                                 disabled={loadingEdit}
-                                onClick={() => handleEditTest(t.id)}
+                                onClick={() => setConfirmAction({ type: "edit", test: t })}
                               >
                                 <Pencil className="w-3.5 h-3.5 mr-1" /> Edit
                               </Button>
@@ -707,12 +949,12 @@ const HODMCQTests: React.FC = () => {
                                 <Eye className="w-3.5 h-3.5 mr-1" /> Results
                               </Button>
                               {t.status === "draft" && (
-                                <Button size="sm" onClick={() => handleStatusChange(t.id, "published")}>Publish</Button>
+                                <Button size="sm" onClick={() => setConfirmAction({ type: "publish", test: t })}>Publish</Button>
                               )}
                               {t.status === "published" && (
-                                <Button size="sm" variant="secondary" onClick={() => handleStatusChange(t.id, "closed")}>Close</Button>
+                                <Button size="sm" variant="secondary" onClick={() => setConfirmAction({ type: "close", test: t })}>Close</Button>
                               )}
-                              <Button size="sm" variant="ghost" className="text-destructive" onClick={() => handleDeleteTest(t.id)}>
+                              <Button size="sm" variant="ghost" className="text-destructive" onClick={() => setConfirmAction({ type: "delete", test: t })}>
                                 <Trash2 className="w-4 h-4" />
                               </Button>
                             </TableCell>
@@ -774,52 +1016,103 @@ const HODMCQTests: React.FC = () => {
                 {branches.length > 1 && (
                   <div className="space-y-1.5">
                     <Label>Branch / Department *</Label>
-                    <Select value={selectedBranch} onValueChange={(v) => { setSelectedBranch(v); setSelectedSem(""); setSelectedSubject(""); setSelectedSection("all"); }}>
-                      <SelectTrigger><SelectValue placeholder="Select Branch" /></SelectTrigger>
-                      <SelectContent>
-                        {branches.map((b) => (
-                          <SelectItem key={b.id} value={String(b.id)}>{b.name}</SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                    {loadingMeta ? (
+                      <Skeleton className="h-10 w-full" />
+                    ) : (
+                      <Select
+                        value={selectedBranch}
+                        onValueChange={(v) => {
+                          setSelectedBranch(v);
+                          setSelectedSem("");
+                          setSelectedSubject("");
+                          setSelectedSection("all");
+                          pendingOpenRef.current = "create_sem";
+                        }}
+                      >
+                        <SelectTrigger><SelectValue placeholder="Select Branch" /></SelectTrigger>
+                        <SelectContent>
+                          {branches.map((b) => (
+                            <SelectItem key={b.id} value={String(b.id)}>{b.name}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    )}
                   </div>
                 )}
 
                 <div className="space-y-1.5">
                   <Label>{semTerm} / PUC Year *</Label>
-                  <Select value={selectedSem} onValueChange={(v) => { setSelectedSem(v); setSelectedSubject(""); setSelectedSection("all"); }} disabled={!selectedBranch && branches.length > 1}>
-                    <SelectTrigger><SelectValue placeholder={`Select ${semTerm}`} /></SelectTrigger>
-                    <SelectContent>
-                      {semesters.map((s) => (
-                        <SelectItem key={s.id} value={String(s.id)}>{semTerm} {s.number} ({s.branch_name})</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  {loadingSemesters ? (
+                    <Skeleton className="h-10 w-full" />
+                  ) : (
+                    <Select
+                      open={openCreateSem}
+                      onOpenChange={setOpenCreateSem}
+                      value={selectedSem}
+                      onValueChange={(v) => {
+                        setSelectedSem(v);
+                        setSelectedSubject("");
+                        setSelectedSection("all");
+                        pendingOpenRef.current = "create_subject";
+                      }}
+                      disabled={!selectedBranch && branches.length > 1}
+                    >
+                      <SelectTrigger><SelectValue placeholder={`Select ${semTerm}`} /></SelectTrigger>
+                      <SelectContent>
+                        {semesters.map((s) => (
+                          <SelectItem key={s.id} value={String(s.id)}>{semTerm} {s.number} ({s.branch_name})</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  )}
                 </div>
 
                 <div className="space-y-1.5">
                   <Label>Subject *</Label>
-                  <Select value={selectedSubject} onValueChange={setSelectedSubject} disabled={!selectedSem}>
-                    <SelectTrigger><SelectValue placeholder="Select Subject" /></SelectTrigger>
-                    <SelectContent>
-                      {filteredCreateSubjects.map((sub) => (
-                        <SelectItem key={sub.id} value={String(sub.id)}>{sub.name} ({sub.subject_code})</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  {loadingSemDetails ? (
+                    <Skeleton className="h-10 w-full" />
+                  ) : (
+                    <Select
+                      open={openCreateSubject}
+                      onOpenChange={setOpenCreateSubject}
+                      value={selectedSubject}
+                      onValueChange={(v) => {
+                        setSelectedSubject(v);
+                        setTimeout(() => setOpenCreateSection(true), 60);
+                      }}
+                      disabled={!selectedSem}
+                    >
+                      <SelectTrigger><SelectValue placeholder="Select Subject" /></SelectTrigger>
+                      <SelectContent>
+                        {filteredCreateSubjects.map((sub) => (
+                          <SelectItem key={sub.id} value={String(sub.id)}>{sub.name} ({sub.subject_code})</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  )}
                 </div>
 
                 <div className="space-y-1.5">
                   <Label>Section (Optional)</Label>
-                  <Select value={selectedSection} onValueChange={setSelectedSection} disabled={!selectedSem}>
-                    <SelectTrigger><SelectValue placeholder="All Sections" /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="all">All Sections</SelectItem>
-                      {filteredCreateSections.map((sec) => (
-                        <SelectItem key={sec.id} value={String(sec.id)}>Section {sec.name}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  {loadingSemDetails ? (
+                    <Skeleton className="h-10 w-full" />
+                  ) : (
+                    <Select
+                      open={openCreateSection}
+                      onOpenChange={setOpenCreateSection}
+                      value={selectedSection}
+                      onValueChange={setSelectedSection}
+                      disabled={!selectedSem}
+                    >
+                      <SelectTrigger><SelectValue placeholder="All Sections" /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">All Sections</SelectItem>
+                        {filteredCreateSections.map((sec) => (
+                          <SelectItem key={sec.id} value={String(sec.id)}>Section {sec.name}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  )}
                 </div>
 
                 <div className="space-y-1.5">
@@ -973,11 +1266,22 @@ const HODMCQTests: React.FC = () => {
               </div>
 
               <Card className={cardCls}>
-                <CardContent className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <CardContent className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
                   <div className="relative">
                     <Search className="w-4 h-4 absolute left-3 top-3 text-muted-foreground" />
                     <Input placeholder="Search student or USN..." className="pl-9" value={resSearch} onChange={(e) => { setResSearch(e.target.value); setResPage(1); }} />
                   </div>
+                  {batches.length > 0 && (
+                    <Select value={resBatch} onValueChange={(v) => { setResBatch(v); setResPage(1); }}>
+                      <SelectTrigger><SelectValue placeholder="All Batches" /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">All Batches</SelectItem>
+                        {batches.map((b) => (
+                          <SelectItem key={b.id} value={String(b.id)}>Batch {b.name}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  )}
                   <Select value={resStatus} onValueChange={(v) => { setResStatus(v); setResPage(1); }}>
                     <SelectTrigger><SelectValue placeholder="All Statuses" /></SelectTrigger>
                     <SelectContent>
@@ -1239,6 +1543,56 @@ const HODMCQTests: React.FC = () => {
           ) : null}
         </DialogContent>
       </Dialog>
+
+      {/* Action Confirmation AlertDialog */}
+      <AlertDialog open={!!confirmAction} onOpenChange={(open) => { if (!open && !actionBusy) setConfirmAction(null); }}>
+        <AlertDialogContent className="w-[94vw] max-w-md rounded-xl">
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {confirmAction?.type === "delete"
+                ? "Delete MCQ Test?"
+                : confirmAction?.type === "publish"
+                  ? "Publish MCQ Test?"
+                  : confirmAction?.type === "close"
+                    ? "Close MCQ Test?"
+                    : "Edit MCQ Test?"}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {confirmAction?.type === "delete"
+                ? `This will permanently delete "${confirmAction.test.title}" along with all student attempts and scorecards. This action cannot be undone.`
+                : confirmAction?.type === "publish"
+                  ? `Publish "${confirmAction?.test.title}" so eligible students can view and attempt it?`
+                  : confirmAction?.type === "close"
+                    ? `Close "${confirmAction?.test.title}"? Students will only be able to attempt it as after-window practice.`
+                    : `Open "${confirmAction?.test.title}" in the editor to modify its settings or questions?`}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={actionBusy}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={actionBusy}
+              onClick={(e) => {
+                e.preventDefault();
+                handleConfirmAction();
+              }}
+              className={
+                confirmAction?.type === "delete"
+                  ? "bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                  : ""
+              }
+            >
+              {actionBusy && <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />}
+              {confirmAction?.type === "delete"
+                ? "Delete Test"
+                : confirmAction?.type === "publish"
+                  ? "Publish"
+                  : confirmAction?.type === "close"
+                    ? "Close Test"
+                    : "Continue to Edit"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 };
