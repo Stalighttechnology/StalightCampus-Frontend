@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { useTheme } from "../../../context/ThemeContext";
 import { fetchLiveTracking } from "../../../utils/transport_api";
+import { API_BASE_URL } from "../../../utils/config";
+import LiveBusMap from "../LiveBusMap";
 import { Badge } from "./TransportCommon";
 import { Card, CardHeader, CardTitle, CardContent } from "../../ui/card";
 import { Button } from "../../ui/button";
@@ -11,6 +13,7 @@ const TransportTracking: React.FC = () => {
   const { theme } = useTheme();
   const [loading, setLoading] = useState(true);
   const [liveTrips, setLiveTrips] = useState<any[]>([]);
+  const [wsConnected, setWsConnected] = useState(false);
 
   const loadLiveTrips = useCallback(async () => {
     setLoading(true);
@@ -25,6 +28,63 @@ const TransportTracking: React.FC = () => {
   useEffect(() => {
     loadLiveTrips();
   }, [loadLiveTrips]);
+
+  useEffect(() => {
+    const token = sessionStorage.getItem("access_token") || localStorage.getItem("access_token");
+    if (!token) return;
+
+    const wsProtocol = API_BASE_URL.startsWith("https") ? "wss://" : "ws://";
+    const wsBaseUrl = API_BASE_URL.replace(/^https?:\/\//, wsProtocol);
+    const wsUrl = `${wsBaseUrl}/ws/transport/admin/?token=${token}`;
+
+    let ws: WebSocket | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let isMounted = true;
+
+    const connect = () => {
+      if (!isMounted) return;
+      ws = new WebSocket(wsUrl);
+      ws.onopen = () => { if (isMounted) setWsConnected(true); };
+      ws.onclose = () => {
+        if (!isMounted) return;
+        setWsConnected(false);
+        reconnectTimer = setTimeout(connect, 5000);
+      };
+      ws.onerror = () => { ws?.close(); };
+      ws.onmessage = async (event) => {
+        try {
+          const msg = JSON.parse(event.data);
+          if (msg.event === "bus_location_update") {
+            setLiveTrips((prev) =>
+              prev.map((t) =>
+                t.id === msg.trip_id
+                  ? {
+                      ...t,
+                      current_latitude: msg.latitude,
+                      current_longitude: msg.longitude,
+                      last_updated: msg.updated_at || new Date().toISOString(),
+                    }
+                  : t
+              )
+            );
+          } else if (msg.event === "trip_status_update") {
+            const live = await fetchLiveTracking();
+            if (isMounted && live.success) setLiveTrips(live.trips || []);
+          }
+        } catch {
+          // Ignore malformed payloads
+        }
+      };
+    };
+
+    connect();
+    return () => {
+      isMounted = false;
+      setWsConnected(false);
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      ws?.close();
+    };
+  }, []);
 
   const bg = theme === 'dark' ? 'bg-background text-foreground' : 'bg-gray-50 text-gray-900';
   const cardBg = theme === 'dark' ? 'bg-card border-border text-foreground' : 'bg-white border-gray-200 text-gray-900';
@@ -74,23 +134,16 @@ const TransportTracking: React.FC = () => {
                       )}
                     </Badge>
                   </div>
-                  {t.current_latitude && (
+                  {t.current_latitude && t.current_longitude && (
                     <div className="mt-4 border rounded-2xl overflow-hidden shadow-sm">
-                      <div className="bg-primary/5 p-3 border-b border-gray-100 dark:border-border flex items-center justify-between text-xs font-semibold">
-                        <div className="flex items-center gap-1.5 text-primary">
-                          <MapPin size={14} className="animate-bounce" /> Live GPS Coordinates: {t.current_latitude}, {t.current_longitude}
-                        </div>
-                        <span className="opacity-75">Last ping: {new Date(t.last_updated).toLocaleTimeString()}</span>
-                      </div>
-                      <iframe
-                        title={`Live Map - Bus ${t.bus_details?.bus_number}`}
-                        width="100%"
-                        height="300"
-                        style={{ border: 0 }}
-                        loading="lazy"
-                        allowFullScreen
-                        src={`https://maps.google.com/maps?q=${t.current_latitude},${t.current_longitude}&t=&z=15&ie=UTF8&iwloc=&output=embed`}
-                      ></iframe>
+                      <LiveBusMap
+                        latitude={t.current_latitude}
+                        longitude={t.current_longitude}
+                        busLabel={`Bus ${t.bus_details?.bus_number || ""}`}
+                        lastUpdated={t.last_updated}
+                        height="300px"
+                        isLiveConnected={wsConnected}
+                      />
                     </div>
                   )}
                 </div>

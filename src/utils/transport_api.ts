@@ -152,8 +152,18 @@ export const endTrip = (tripId: number) =>
 export const cancelTrip = (tripId: number) =>
   fetchWithTokenRefresh(`${API_BASE}/driver/trip/${tripId}/cancel/`, { method: "POST", headers: authHeaders() }).then((r) => r.json());
 
-export const updateLocation = (tripId: number, lat: number, lng: number) =>
-  fetchWithTokenRefresh(`${API_BASE}/driver/trip/${tripId}/update-location/`, { method: "POST", headers: authHeaders(), body: JSON.stringify({ latitude: lat, longitude: lng }) }).then((r) => r.json());
+export const updateLocation = (
+  tripId: number,
+  lat: number,
+  lng: number,
+  speed?: number | null,
+  heading?: number | null
+) =>
+  fetchWithTokenRefresh(`${API_BASE}/driver/trip/${tripId}/update-location/`, {
+    method: "POST",
+    headers: authHeaders(),
+    body: JSON.stringify({ latitude: lat, longitude: lng, speed: speed ?? null, heading: heading ?? null }),
+  }).then((r) => r.json());
 
 export const fetchTripStudents = (tripId: number) =>
   fetchWithTokenRefresh(`${API_BASE}/driver/trip/${tripId}/students/`, { headers: authHeaders() }).then((r) => r.json());

@@ -31,6 +31,8 @@ const DriverDashboard: React.FC = () => {
   const [showEmergency, setShowEmergency] = useState(false);
   const [emergencyDesc, setEmergencyDesc] = useState('');
   const gpsRef = useRef<number | null>(null);
+  const lastSentGpsRef = useRef<{ lat: number; lng: number; ts: number } | null>(null);
+  const wakeLockRef = useRef<any>(null);
 
   const [isStartingTrip, setIsStartingTrip] = useState<"morning" | "evening" | null>(null);
   const [isEndingTrip, setIsEndingTrip] = useState(false);
@@ -65,7 +67,7 @@ const DriverDashboard: React.FC = () => {
     setLoading(false);
   }, []);
 
-  useEffect(() => { load(); return () => { if (gpsRef.current) navigator.geolocation.clearWatch(gpsRef.current); }; }, [load]);
+  useEffect(() => { load(); return () => { if (gpsRef.current) navigator.geolocation.clearWatch(gpsRef.current); wakeLockRef.current?.release?.().catch(() => {}); }; }, [load]);
 
   useEffect(() => {
     if (activeTrip && !gpsActive) {
@@ -199,12 +201,45 @@ const DriverDashboard: React.FC = () => {
     else err(res.message || 'Failed to cancel trip');
   };
 
+  const distanceMeters = (lat1: number, lng1: number, lat2: number, lng2: number) => {
+    const toRad = (deg: number) => (deg * Math.PI) / 180;
+    const R = 6371000;
+    const dLat = toRad(lat2 - lat1);
+    const dLng = toRad(lng2 - lng1);
+    const a =
+      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+    return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  };
+
   const startGps = (tripId: number) => {
     if (navigator.geolocation) {
       if (gpsRef.current) navigator.geolocation.clearWatch(gpsRef.current);
+      lastSentGpsRef.current = null;
       setGpsActive(true);
+
+      // Keep screen awake on mobile/web while driver trip is active
+      if ("wakeLock" in navigator && (navigator as any).wakeLock?.request) {
+        (navigator as any).wakeLock.request("screen").then((lock: any) => {
+          wakeLockRef.current = lock;
+        }).catch(() => {});
+      }
+
       gpsRef.current = navigator.geolocation.watchPosition(
-        pos => updateLocation(tripId, pos.coords.latitude, pos.coords.longitude),
+        pos => {
+          const lat = pos.coords.latitude;
+          const lng = pos.coords.longitude;
+          const now = Date.now();
+          const prev = lastSentGpsRef.current;
+          const elapsed = prev ? now - prev.ts : Infinity;
+          const moved = prev ? distanceMeters(prev.lat, prev.lng, lat, lng) : Infinity;
+
+          // Throttle: send on first fix, or every 5s, or when moved >= 15m
+          if (!prev || elapsed >= 5000 || moved >= 15) {
+            lastSentGpsRef.current = { lat, lng, ts: now };
+            updateLocation(tripId, lat, lng, pos.coords.speed, pos.coords.heading).catch(() => {});
+          }
+        },
         (error) => {
           console.error("GPS Error:", error);
           if (error.code === error.PERMISSION_DENIED) {
@@ -220,7 +255,15 @@ const DriverDashboard: React.FC = () => {
       err("Geolocation is not supported by your browser.");
     }
   };
-  const stopGps = () => { setGpsActive(false); if (gpsRef.current) navigator.geolocation.clearWatch(gpsRef.current); };
+  const stopGps = () => {
+    setGpsActive(false);
+    lastSentGpsRef.current = null;
+    if (gpsRef.current) navigator.geolocation.clearWatch(gpsRef.current);
+    if (wakeLockRef.current) {
+      wakeLockRef.current.release?.().catch(() => {});
+      wakeLockRef.current = null;
+    }
+  };
 
   const handleMark = async (id: number, status: string) => {
     const res = await markStudentAttendance(id, status);

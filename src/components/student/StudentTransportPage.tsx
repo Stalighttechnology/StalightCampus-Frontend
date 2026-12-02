@@ -8,6 +8,8 @@ import { SkeletonList } from "../ui/skeleton";
 import {
   fetchMyBusDetails, fetchMyTripHistory, submitStudentComplaint, fetchStudentComplaints
 } from "../../utils/transport_api";
+import { API_BASE_URL } from "../../utils/config";
+import LiveBusMap from "../transport/LiveBusMap";
 import {
   Bus, MapPin, Clock, Calendar, CheckCircle, XCircle,
   AlertTriangle, Navigation, Send, ChevronRight, ChevronLeft, Activity, Radio, Sunrise, Sunset, PenTool, X
@@ -53,7 +55,10 @@ const StudentTransportPage: React.FC<{ readOnly?: boolean }> = ({ readOnly = fal
 
   const [historyLoading, setHistoryLoading] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
+  const [wsConnected, setWsConnected] = useState(false);
   const itemsPerPage = 5;
+
+  const routeId = busData?.allocation?.route_details?.id;
 
   useEffect(() => {
     (async () => {
@@ -63,6 +68,108 @@ const StudentTransportPage: React.FC<{ readOnly?: boolean }> = ({ readOnly = fal
       setLoading(false);
     })();
   }, []);
+
+  // Real-time WebSocket subscription for live bus GPS & trip status updates
+  useEffect(() => {
+    if (!routeId) return;
+    const token = sessionStorage.getItem("access_token") || localStorage.getItem("access_token");
+    if (!token) return;
+
+    const wsProtocol = API_BASE_URL.startsWith("https") ? "wss://" : "ws://";
+    const wsBaseUrl = API_BASE_URL.replace(/^https?:\/\//, wsProtocol);
+    const wsUrl = `${wsBaseUrl}/ws/transport/route/${routeId}/?token=${token}`;
+
+    let ws: WebSocket | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let isMounted = true;
+
+    const connect = () => {
+      if (!isMounted) return;
+      ws = new WebSocket(wsUrl);
+      ws.onopen = () => {
+        if (isMounted) setWsConnected(true);
+      };
+      ws.onclose = () => {
+        if (!isMounted) return;
+        setWsConnected(false);
+        reconnectTimer = setTimeout(connect, 5000);
+      };
+      ws.onerror = () => {
+        ws?.close();
+      };
+      ws.onmessage = async (event) => {
+        try {
+          const msg = JSON.parse(event.data);
+          if (msg.event === "bus_location_update") {
+            setBusData((prev: any) => {
+              if (!prev) return prev;
+              const existingTrip = prev.active_trip || {
+                id: msg.trip_id,
+                trip_type: "morning",
+                start_time: msg.updated_at || new Date().toISOString(),
+              };
+              return {
+                ...prev,
+                active_trip: {
+                  ...existingTrip,
+                  id: msg.trip_id ?? existingTrip.id,
+                  current_latitude: msg.latitude,
+                  current_longitude: msg.longitude,
+                  last_updated: msg.updated_at || new Date().toISOString(),
+                },
+              };
+            });
+          } else if (msg.event === "trip_status_update") {
+            if (msg.status === "running") {
+              const bd = await fetchMyBusDetails();
+              if (isMounted) setBusData(bd);
+            } else if (msg.status === "completed" || msg.status === "cancelled") {
+              setBusData((prev: any) => (prev ? { ...prev, active_trip: null, my_trip_attendance: null } : prev));
+            }
+          } else if (msg.event === "student_attendance_update") {
+            setBusData((prev: any) =>
+              prev
+                ? {
+                    ...prev,
+                    my_trip_attendance: {
+                      status: msg.status,
+                      picked_up_at: msg.picked_up_at,
+                      dropped_off_at: msg.dropped_off_at,
+                      marked_at: msg.marked_at,
+                    },
+                  }
+                : prev
+            );
+          }
+        } catch {
+          // Ignore malformed payloads
+        }
+      };
+    };
+
+    connect();
+
+    return () => {
+      isMounted = false;
+      setWsConnected(false);
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      ws?.close();
+    };
+  }, [routeId]);
+
+  // Fallback polling only when WebSocket is disconnected
+  useEffect(() => {
+    if (!routeId || wsConnected) return;
+    const interval = setInterval(async () => {
+      try {
+        const bd = await fetchMyBusDetails();
+        if (bd?.success) setBusData(bd);
+      } catch {
+        // Ignore transient poll errors
+      }
+    }, 15000);
+    return () => clearInterval(interval);
+  }, [routeId, wsConnected]);
 
   useEffect(() => {
     if (tab === 'history' && history.length === 0) {
@@ -170,28 +277,64 @@ const StudentTransportPage: React.FC<{ readOnly?: boolean }> = ({ readOnly = fal
               {/* Active Trip Banner */}
               {busData.active_trip && (
                 <div className={`rounded-2xl border-2 border-emerald-400 overflow-hidden ${theme === 'dark' ? 'bg-emerald-900/20' : 'bg-emerald-50'}`}>
-                  <div className="p-4 border-b border-emerald-200 dark:border-emerald-800">
-                    <div className="flex items-center gap-2">
-                      <p className="font-semibold text-emerald-700 dark:text-emerald-400">Your bus is currently running!</p>
+                  <div className="p-4 border-b border-emerald-200 dark:border-emerald-800 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <p className="font-semibold text-emerald-700 dark:text-emerald-400">Your bus is currently running!</p>
+                      </div>
+                      <p className={`text-xs mt-1 flex items-center gap-1.5 ${theme === 'dark' ? 'text-muted-foreground' : 'text-gray-600'}`}>
+                        {busData.active_trip.trip_type === 'morning' ? (
+                          <><Sunrise size={12} className="text-amber-500" /> Morning</>
+                        ) : (
+                          <><Sunset size={12} className="text-amber-500" /> Evening</>
+                        )} trip started at {new Date(busData.active_trip.start_time).toLocaleTimeString()}
+                      </p>
                     </div>
-                    <p className={`text-xs mt-1 flex items-center gap-1.5 ${theme === 'dark' ? 'text-muted-foreground' : 'text-gray-600'}`}>
-                      {busData.active_trip.trip_type === 'morning' ? (
-                        <><Sunrise size={12} className="text-amber-500" /> Morning</>
-                      ) : (
-                        <><Sunset size={12} className="text-amber-500" /> Evening</>
-                      )} trip started at {new Date(busData.active_trip.start_time).toLocaleTimeString()}
-                    </p>
+                    {busData.my_trip_attendance && (
+                      <div className="flex flex-col sm:items-end gap-1">
+                        <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold w-fit ${
+                          busData.my_trip_attendance.status === 'picked_up'
+                            ? 'bg-emerald-600 text-white'
+                            : busData.my_trip_attendance.status === 'dropped_off'
+                              ? 'bg-blue-600 text-white'
+                              : busData.my_trip_attendance.status === 'absent'
+                                ? 'bg-red-100 text-red-700'
+                                : 'bg-amber-100 text-amber-800'
+                        }`}>
+                          {busData.my_trip_attendance.status === 'picked_up'
+                            ? 'Boarded Now'
+                            : busData.my_trip_attendance.status === 'dropped_off'
+                              ? 'Dropped Off'
+                              : busData.my_trip_attendance.status === 'absent'
+                                ? 'Marked Absent'
+                                : 'Waiting for Pickup'}
+                        </span>
+                        <div className={`text-[11px] flex flex-wrap items-center gap-2 ${theme === 'dark' ? 'text-muted-foreground' : 'text-gray-600'}`}>
+                          {busData.my_trip_attendance.picked_up_at && (
+                            <span>Picked up: <b>{new Date(busData.my_trip_attendance.picked_up_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</b></span>
+                          )}
+                          {busData.my_trip_attendance.dropped_off_at && (
+                            <span>· Dropped off: <b>{new Date(busData.my_trip_attendance.dropped_off_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</b></span>
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </div>
-                  {busData.active_trip.current_latitude && (
-                    <iframe
-                      title="Live Bus Location"
-                      width="100%"
-                      height="200"
-                      style={{ border: 0 }}
-                      loading="lazy"
-                      allowFullScreen
-                      src={`https://maps.google.com/maps?q=${busData.active_trip.current_latitude},${busData.active_trip.current_longitude}&t=&z=15&ie=UTF8&iwloc=&output=embed`}
-                    ></iframe>
+                  {busData.active_trip.current_latitude && busData.active_trip.current_longitude ? (
+                    <LiveBusMap
+                      latitude={busData.active_trip.current_latitude}
+                      longitude={busData.active_trip.current_longitude}
+                      busLabel={busData.bus_assignment?.bus_details?.bus_number ? `Bus ${busData.bus_assignment.bus_details.bus_number}` : "Your Bus"}
+                      lastUpdated={busData.active_trip.last_updated}
+                      stops={busData.allocation?.route_details?.stops || []}
+                      height="240px"
+                      isLiveConnected={wsConnected}
+                    />
+                  ) : (
+                    <div className="px-4 py-3 text-xs text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
+                      <Radio size={14} className="animate-pulse" />
+                      Trip started — waiting for driver&apos;s first GPS signal...
+                    </div>
                   )}
                 </div>
               )}
@@ -328,6 +471,29 @@ const StudentTransportPage: React.FC<{ readOnly?: boolean }> = ({ readOnly = fal
                         <span className="opacity-40">·</span>
                         <span className="flex items-center gap-1"><MapPin size={12} className="text-primary" /> {h.stop_details?.stop_name}</span>
                       </div>
+                      {(h.picked_up_at || h.dropped_off_at || h.marked_at) && (
+                        <div className={`flex flex-wrap items-center gap-2 mt-1 text-[11px] ${theme === 'dark' ? 'text-muted-foreground' : 'text-gray-500'}`}>
+                          {h.picked_up_at && (
+                            <span className="flex items-center gap-1">
+                              <Clock size={11} className="text-emerald-600" />
+                              Pickup: <b className={theme === 'dark' ? 'text-foreground' : 'text-gray-700'}>{new Date(h.picked_up_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</b>
+                            </span>
+                          )}
+                          {h.dropped_off_at && (
+                            <span className="flex items-center gap-1">
+                              {h.picked_up_at && <span className="opacity-40">·</span>}
+                              <Clock size={11} className="text-blue-600" />
+                              Drop-off: <b className={theme === 'dark' ? 'text-foreground' : 'text-gray-700'}>{new Date(h.dropped_off_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</b>
+                            </span>
+                          )}
+                          {!h.picked_up_at && !h.dropped_off_at && h.marked_at && (
+                            <span className="flex items-center gap-1">
+                              <Clock size={11} />
+                              Marked: <b className={theme === 'dark' ? 'text-foreground' : 'text-gray-700'}>{new Date(h.marked_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</b>
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
                   <span className={`px-2.5 py-1 rounded-full text-xs font-semibold capitalize ${
