@@ -678,6 +678,7 @@ const LeaveRequests = React.forwardRef<HTMLDivElement, any>((props, ref) => {
           status: mappedStatus,
           current_stage: d.current_stage,
           configured_stages: d.configured_stages,
+          stage_approvers: d.stage_approvers,
           od_purpose_category: d.od_purpose_category,
           initial_document_url: d.initial_document_url,
           completion_document_url: d.completion_document_url,
@@ -4124,6 +4125,16 @@ const LeaveRequests = React.forwardRef<HTMLDivElement, any>((props, ref) => {
                           remarks = selectedLeaveForFlow.intermediate_remarks;
                         }
 
+                        const approverRealName = (selectedLeaveForFlow as any).stage_approvers?.[stageKey] || reviewerName;
+                        if (approverRealName) {
+                          const shortRole = stageKey === 'hod' ? 'HOD' :
+                            stageKey === 'principal' ? 'Principal' :
+                              stageKey === 'dean' ? 'Dean' :
+                                stageKey === 'coe' ? 'COE' :
+                                  stageKey.replace('_', ' ').replace(/\b\w/g, (c: string) => c.toUpperCase());
+                          stageTitle = `${approverRealName} (${shortRole})`;
+                        }
+
                         const isLeaveCancelled = selectedLeaveForFlow.status === 'Cancelled';
                         const isApproved = (statusBadge === 'APPROVED' || statusBadge === 'Approved' || selectedLeaveForFlow.status === 'Approved') && statusBadge !== 'SKIPPED';
                         const isRejected = statusBadge === 'REJECTED' || statusBadge === 'Rejected';
@@ -4169,12 +4180,6 @@ const LeaveRequests = React.forwardRef<HTMLDivElement, any>((props, ref) => {
                                   {isApproved ? 'APPROVED' : isRejected ? 'REJECTED' : isSkippedOrCancelled ? 'NOT REQUIRED' : 'PENDING'}
                                 </span>
                               </div>
-
-                              {reviewerName && (
-                                <p className="text-muted-foreground mt-1">
-                                  Reviewed by: <span className="font-medium text-foreground">{reviewerName}</span>
-                                </p>
-                              )}
 
                               {reviewTime && (
                                 <p className="text-[10px] text-muted-foreground mt-0.5">
