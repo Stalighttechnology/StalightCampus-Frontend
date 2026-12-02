@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { X, Zap, Wrench, ArrowRight } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useInAppPopups } from '../../hooks/useInAppPopups';
@@ -21,6 +21,9 @@ export const FeaturePopup: React.FC = () => {
   const [isMobile, setIsMobile] = useState(window.innerWidth < 768);
   const [isVisible, setIsVisible] = useState(false);
   const [shouldRender, setShouldRender] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [isOverflowing, setIsOverflowing] = useState(false);
+  const msgRef = useRef<HTMLParagraphElement | null>(null);
   
   useEffect(() => {
     const handleResize = () => setIsMobile(window.innerWidth < 768);
@@ -31,6 +34,7 @@ export const FeaturePopup: React.FC = () => {
   // Use CSS transitions instead of Framer Motion to prevent lag on low-end devices
   useEffect(() => {
     if (activePopup) {
+      setExpanded(false);
       setShouldRender(true);
       // Small delay to allow DOM to render before adding the visible class
       const timer = setTimeout(() => setIsVisible(true), 10);
@@ -42,14 +46,56 @@ export const FeaturePopup: React.FC = () => {
     }
   }, [activePopup]);
 
+  useEffect(() => {
+    if (!shouldRender || !activePopup || expanded) return;
+    const el = msgRef.current;
+    if (!el) return;
+    const checkOverflow = () => {
+      setIsOverflowing(el.scrollHeight > el.clientHeight + 2);
+    };
+    const raf = requestAnimationFrame(checkOverflow);
+    window.addEventListener('resize', checkOverflow);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('resize', checkOverflow);
+    };
+  }, [shouldRender, activePopup, expanded]);
+
   if (!shouldRender || !activePopup) return null;
 
   const handleAction = () => {
+    const rawTarget = (activePopup.action || "").trim();
+    const hasScheme = /^(https?:\/\/|mailto:|tel:)/i.test(rawTarget);
+    const isWww = /^www\./i.test(rawTarget);
+
+    if (rawTarget && (hasScheme || isWww)) {
+      const fullUrl = isWww ? `https://${rawTarget}` : rawTarget;
+      try {
+        const parsed = new URL(fullUrl);
+        if (parsed.origin === window.location.origin) {
+          const inAppPath = `${parsed.pathname}${parsed.search}${parsed.hash}` || "/";
+          setIsVisible(false);
+          setTimeout(() => {
+            dismissPopup();
+            navigate(inAppPath);
+          }, 300);
+          return;
+        }
+      } catch {
+        // Fall through to window.open
+      }
+      // Open external links synchronously on click so browsers do not block the new tab
+      window.open(fullUrl, "_blank", "noopener,noreferrer");
+      setIsVisible(false);
+      setTimeout(() => dismissPopup(), 300);
+      return;
+    }
+
     setIsVisible(false);
     setTimeout(() => {
       dismissPopup();
-      if (activePopup.action) {
-        navigate(activePopup.action);
+      if (rawTarget) {
+        navigate(rawTarget.startsWith("/") ? rawTarget : `/${rawTarget}`);
       }
     }, 300);
   };
@@ -133,9 +179,31 @@ export const FeaturePopup: React.FC = () => {
             </h2>
           </div>
           
-          <p className="text-muted-foreground text-base sm:text-lg leading-relaxed mb-8">
-            {activePopup.message}
-          </p>
+          {(() => {
+            const msg = activePopup.message || "";
+            const isLongMessage = isOverflowing || msg.length > 120 || msg.split("\n").length > 3;
+            return (
+              <div className="mb-8">
+                <div className={expanded ? "max-h-[38vh] overflow-y-auto pr-1" : ""}>
+                  <p
+                    ref={msgRef}
+                    className={`text-muted-foreground text-base sm:text-lg leading-relaxed whitespace-pre-line break-words ${!expanded ? "line-clamp-4" : ""}`}
+                  >
+                    {msg}
+                  </p>
+                </div>
+                {isLongMessage && (
+                  <button
+                    type="button"
+                    onClick={() => setExpanded((prev) => !prev)}
+                    className="mt-2 text-sm font-semibold text-primary hover:underline focus:outline-none"
+                  >
+                    {expanded ? "Show less" : "Show more"}
+                  </button>
+                )}
+              </div>
+            );
+          })()}
 
           {/* Actions */}
           <div className="flex flex-col sm:flex-row items-center gap-3 w-full">
