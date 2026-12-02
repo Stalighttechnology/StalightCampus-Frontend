@@ -888,6 +888,21 @@ const LeaveRequests = React.forwardRef<HTMLDivElement, any>((props, ref) => {
 
   const handleRemoveSubstitute = async (sub: any, indexToRemove: number) => {
     if (!selectedLeaveForFlow) return;
+    const sameDateCount = (selectedLeaveForFlow.substitute_assignments || []).filter(
+      (item) => (item.duty_date || null) === (sub.duty_date || null)
+    ).length;
+    if (sameDateCount <= 1) {
+      await MySwal.fire({
+        title: 'Cannot Remove Last Substitute',
+        text: `At least one substitute colleague must remain assigned${sub.duty_date ? ` for ${sub.duty_date}` : ''}. Please use "Change" to replace this colleague instead.`,
+        icon: 'warning',
+        confirmButtonText: 'OK',
+        confirmButtonColor: theme === 'dark' ? 'hsl(var(--primary))' : '#7c3aed',
+        background: theme === 'dark' ? '#1c1c1e' : '#ffffff',
+        color: theme === 'dark' ? '#ffffff' : '#000000'
+      });
+      return;
+    }
     const confirmResult = await MySwal.fire({
       title: 'Remove Substitute?',
       text: `Are you sure you want to remove ${sub.name}${sub.duty_date ? ` (${sub.duty_date})` : ''}?`,
