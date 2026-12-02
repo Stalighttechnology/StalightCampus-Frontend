@@ -2,7 +2,8 @@ import { translateTerminology, getTerm } from "@/utils/institutionConfig";
 import { useState, useEffect } from "react";
 import { Card, CardContent, CardHeader, CardTitle, CardFooter, CardDescription } from "../ui/card";
 import { Button } from "../ui/button";
-import { CheckCircle, XCircle, Calendar as CalendarIcon, ChevronLeft, ChevronRight, Filter, FileText, ExternalLink } from "lucide-react";
+import { CheckCircle, XCircle, Calendar as CalendarIcon, ChevronLeft, ChevronRight, Filter, FileText, ExternalLink, Download, Loader2 } from "lucide-react";
+import * as XLSX from "xlsx";
 import {
   Dialog,
   DialogContent,
@@ -187,6 +188,7 @@ const HODLeavesManagement = ({ setError, toast, userRole }: HODLeavesManagementP
 
   const filteredLeaveRequests = Array.isArray(leaveRequests) ? leaveRequests : [];
   const [monthPickerOpen, setMonthPickerOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [visibleMonth, setVisibleMonth] = useState<Date>(() => {
     if (selectedMonth) {
       const d = new Date(`${selectedMonth}-01`);
@@ -331,6 +333,151 @@ const HODLeavesManagement = ({ setError, toast, userRole }: HODLeavesManagementP
     }
   };
 
+  const handleExportExcel = async () => {
+    setExporting(true);
+    try {
+      const allRawLeaves: any[] = [];
+      let page = 1;
+      let totalPagesToFetch = 1;
+
+      do {
+        const params: any = { page, page_size: 1000 };
+        if (selectedMonth) {
+          params.month = selectedMonth;
+        }
+        if (roleFilter !== "All") {
+          params.role = roleFilter;
+        }
+        const response = await manageHODLeaves(params);
+        const hasResults = response && typeof response === 'object' && 'results' in response;
+        const dataSource = hasResults ? (response as any).results : (response as any);
+
+        if (!dataSource || !dataSource.success) {
+          throw new Error(dataSource?.message || response?.message || "Failed to fetch leave requests for export");
+        }
+
+        if (Array.isArray(dataSource.leaves)) {
+          allRawLeaves.push(...dataSource.leaves);
+        }
+
+        totalPagesToFetch = typeof response.total_pages === 'number'
+          ? response.total_pages
+          : (typeof dataSource?.total_pages === 'number' ? dataSource.total_pages : 1);
+        page += 1;
+      } while (page <= totalPagesToFetch);
+
+      const today = new Date();
+      const todayDateOnly = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+
+      const mappedLeaves = allRawLeaves.map((leave: any) => {
+        const isPending = leave.status === "PENDING" || leave.status === "Pending";
+        let isPastDue = false;
+        if (isPending && leave.end_date) {
+          try {
+            const end = new Date(leave.end_date);
+            const endDateOnly = new Date(end.getFullYear(), end.getMonth(), end.getDate());
+            isPastDue = endDateOnly < todayDateOnly;
+          } catch {
+            isPastDue = false;
+          }
+        }
+
+        let displayStatus = "Unknown";
+        if (leave.status === "APPROVED") {
+          displayStatus = "Approved";
+        } else if (leave.status === "REJECTED") {
+          displayStatus = "Rejected";
+        } else if (isPastDue) {
+          displayStatus = "Past Due";
+        } else if (leave.status === "PENDING") {
+          displayStatus = "Pending";
+        } else {
+          displayStatus = leave.status?.charAt(0).toUpperCase() + leave.status?.slice(1).toLowerCase() || "Unknown";
+        }
+
+        const applicantName = leave.applicant_name || ((leave.hod?.first_name || leave.hod?.last_name)
+          ? `${leave.hod?.first_name || ""} ${leave.hod?.last_name || ""}`.trim()
+          : leave.hod?.username || leave.hod_name || "N/A");
+
+        const timeOrSession = leave.start_time && leave.end_time
+          ? `${leave.start_time} - ${leave.end_time}`
+          : leave.is_half_day
+            ? `Half-Day (${leave.half_day_session || "N/A"})`
+            : "Full Day";
+
+        return {
+          statusCategory: displayStatus,
+          row: {
+            "ID": leave.id,
+            "Applicant Name": applicantName,
+            "Role": leave.role || "staff",
+            "Department": leave.branch || "N/A",
+            "Title": leave.title || (leave.leave_type === 'short_permission' ? 'Short Permission' : 'Leave Request'),
+            "Leave Type": (leave.leave_type || "casual").toUpperCase(),
+            "From Date": leave.start_date || "N/A",
+            "To Date": leave.end_date || "N/A",
+            "Time / Session": timeOrSession,
+            "Reason": leave.reason || "N/A",
+            "Status": displayStatus,
+            "Current Stage": leave.current_stage || "N/A",
+            "HOD Approval": leave.hod_approval_status || "N/A",
+            "Principal Approval": leave.principal_approval_status || "N/A",
+          }
+        };
+      });
+
+      const headers = [
+        "ID", "Applicant Name", "Role", "Department", "Title", "Leave Type",
+        "From Date", "To Date", "Time / Session", "Reason", "Status",
+        "Current Stage", "HOD Approval", "Principal Approval"
+      ];
+
+      const workbook = XLSX.utils.book_new();
+      const filterSheets: Array<{ name: string; filterFn: (item: typeof mappedLeaves[number]) => boolean }> = [
+        { name: "All", filterFn: () => true },
+        { name: "Pending", filterFn: (item) => item.statusCategory === "Pending" },
+        { name: "Past Due", filterFn: (item) => item.statusCategory === "Past Due" },
+        { name: "Approved", filterFn: (item) => item.statusCategory === "Approved" },
+        { name: "Rejected", filterFn: (item) => item.statusCategory === "Rejected" },
+      ];
+
+      filterSheets.forEach(({ name, filterFn }) => {
+        const rows = mappedLeaves.filter(filterFn).map((item) => item.row);
+        const worksheet = rows.length > 0
+          ? XLSX.utils.json_to_sheet(rows, { header: headers })
+          : XLSX.utils.aoa_to_sheet([headers]);
+
+        worksheet["!cols"] = headers.map((header) => {
+          const maxLen = Math.max(
+            header.length,
+            ...rows.map((r) => String((r as Record<string, any>)[header] ?? "").length)
+          );
+          return { wch: Math.min(Math.max(maxLen + 2, 12), 45) };
+        });
+
+        XLSX.utils.book_append_sheet(workbook, worksheet, name);
+      });
+
+      const monthPart = selectedMonth || "All_Months";
+      const rolePart = roleFilter === "All" ? "All_Roles" : roleFilter;
+      const fileName = `Leave_Requests_${monthPart}_${rolePart}.xlsx`;
+      XLSX.writeFile(workbook, fileName);
+
+      toast({
+        title: "Export Successful",
+        description: `Exported ${mappedLeaves.length} leave requests across 5 filter sheets.`
+      });
+    } catch (err: any) {
+      toast({
+        variant: "destructive",
+        title: "Export Failed",
+        description: err?.message || "Failed to export leave requests"
+      });
+    } finally {
+      setExporting(false);
+    }
+  };
+
   useEffect(() => {
     fetchLeaves(selectedMonth, currentPage);
   }, [selectedMonth, currentPage, statusFilter, roleFilter]);
@@ -405,6 +552,7 @@ const HODLeavesManagement = ({ setError, toast, userRole }: HODLeavesManagementP
     }
   };
 
+
   const handleReject = async (id: number) => {
     const leaveItem = leaveRequests.find((l) => l.id === id);
     const isShortPermission = leaveItem?.leave_type === 'short_permission';
@@ -470,6 +618,7 @@ const HODLeavesManagement = ({ setError, toast, userRole }: HODLeavesManagementP
       setLoading(false);
     }
   };
+
 
 
   const formatDateString = (dateStr: string) => {
@@ -671,6 +820,18 @@ const HODLeavesManagement = ({ setError, toast, userRole }: HODLeavesManagementP
                     <SelectItem value="Rejected">Rejected</SelectItem>
                   </SelectContent>
                 </Select>
+
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={handleExportExcel}
+                  disabled={exporting}
+                  title="Export Excel"
+                  className={`h-9 px-2.5 sm:px-3 flex items-center gap-2 text-xs sm:text-sm font-medium ${theme === 'dark' ? 'bg-emerald-950/40 text-emerald-300 border-emerald-800/60 hover:bg-emerald-900/50 hover:text-emerald-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100 hover:text-emerald-800'}`}
+                >
+                  {exporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+                  <span className="hidden sm:inline">{exporting ? "Exporting..." : "Export Excel"}</span>
+                </Button>
               </div>
           </CardHeader>
           <CardContent className="flex-1 px-2 sm:px-6 pt-3">
