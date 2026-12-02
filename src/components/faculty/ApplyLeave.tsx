@@ -8,7 +8,7 @@ import { Textarea } from '../ui/textarea';
 import { Calendar } from '../ui/calendar';
 import { Checkbox } from '../ui/checkbox';
 import { PopoverTrigger, Popover, PopoverContent } from '../ui/popover';
-import { CalendarIcon, UserCheck, Clock, CheckCircle2, XCircle, AlertCircle, Users, ArrowRight, ShieldCheck, Eye, ChevronRight, Check, FileText, Upload, Paperclip, ExternalLink, Image as ImageIcon, X, Search, CheckSquare, Square, Ban } from 'lucide-react';
+import { CalendarIcon, UserCheck, Clock, CheckCircle2, XCircle, AlertCircle, Users, ArrowRight, ShieldCheck, Eye, ChevronRight, Check, FileText, Upload, Paperclip, ExternalLink, Image as ImageIcon, X, Search, CheckSquare, Square, Ban, Trash2 } from 'lucide-react';
 import { format, isSameDay } from 'date-fns';
 import { DateRange } from 'react-day-picker';
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../ui/select';
@@ -241,7 +241,7 @@ const LeaveRequests = React.forwardRef<HTMLDivElement, any>((props, ref) => {
   const [selectedAlternateFaculty, setSelectedAlternateFaculty] = useState<string>('');
   const [selectedAlternateFaculties, setSelectedAlternateFaculties] = useState<string[]>([]);
   const [perDayCoverage, setPerDayCoverage] = useState<boolean>(true);
-  const [perDayAssignments, setPerDayAssignments] = useState<Record<string, string>>({});
+  const [perDayAssignments, setPerDayAssignments] = useState<Record<string, string[]>>({});
   const [colleagueSearchQuery, setColleagueSearchQuery] = useState<string>('');
   const [availableColleagues, setAvailableColleagues] = useState<ColleagueOption[]>([]);
   const [knownColleagues, setKnownColleagues] = useState<ColleagueOption[]>([]);
@@ -814,22 +814,22 @@ const LeaveRequests = React.forwardRef<HTMLDivElement, any>((props, ref) => {
         }));
 
         if (renominatingAssignmentId && existingSubs.length > 0 && newColleaguesObj.length > 0) {
-          const replacement = newColleaguesObj[0];
           let replaced = false;
-          updatedAssignments = existingSubs.map((sub) => {
+          updatedAssignments = existingSubs.flatMap((sub) => {
             if (!replaced && sub.id === renominatingAssignmentId) {
               replaced = true;
-              return {
-                ...sub,
-                id: replacement.id,
-                name: replacement.name,
-                role: replacement.role,
+              return newColleaguesObj.map((col, idx) => ({
+                ...(idx === 0 ? sub : {}),
+                id: col.id,
+                name: col.name,
+                role: col.role,
+                duty_date: sub.duty_date,
                 status: 'PENDING',
                 remarks: undefined,
                 acted_at: undefined,
-              };
+              }));
             }
-            return sub;
+            return [sub];
           });
         }
 
@@ -875,6 +875,71 @@ const LeaveRequests = React.forwardRef<HTMLDivElement, any>((props, ref) => {
       await MySwal.fire({
         title: 'Error',
         text: err.message || 'Could not re-nominate colleague.',
+        icon: 'error',
+        confirmButtonText: 'OK',
+        confirmButtonColor: theme === 'dark' ? 'hsl(var(--primary))' : '#3b82f6',
+        background: theme === 'dark' ? '#1c1c1e' : '#ffffff',
+        color: theme === 'dark' ? '#ffffff' : '#000000'
+      });
+    } finally {
+      setRenominatingLoading(false);
+    }
+  };
+
+  const handleRemoveSubstitute = async (sub: any, indexToRemove: number) => {
+    if (!selectedLeaveForFlow) return;
+    const confirmResult = await MySwal.fire({
+      title: 'Remove Substitute?',
+      text: `Are you sure you want to remove ${sub.name}${sub.duty_date ? ` (${sub.duty_date})` : ''}?`,
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonText: 'Yes, Remove',
+      cancelButtonText: 'Cancel',
+      confirmButtonColor: '#ef4444',
+      cancelButtonColor: theme === 'dark' ? '#3f3f46' : '#6b7280',
+      background: theme === 'dark' ? '#1c1c1e' : '#ffffff',
+      color: theme === 'dark' ? '#ffffff' : '#000000'
+    });
+    if (!confirmResult.isConfirmed) return;
+
+    setRenominatingLoading(true);
+    try {
+      const res = await renominateAlternateFaculty({
+        leave_id: selectedLeaveForFlow.id,
+        assignment_id: sub.id,
+        duty_date: sub.duty_date,
+        action: 'remove'
+      } as any);
+      if (res.success) {
+        const remaining = (selectedLeaveForFlow.substitute_assignments || []).filter((_, idx) => idx !== indexToRemove);
+        const updatedNames = remaining.map(a => a.name).join(', ');
+        const acceptedCount = remaining.filter(a => a.status === 'ACCEPTED').length;
+        const allAccepted = remaining.length > 0 && acceptedCount === remaining.length;
+
+        setSelectedLeaveForFlow(prev => prev ? ({
+          ...prev,
+          alternate_faculty_name: updatedNames || undefined,
+          alternate_duty_status: remaining.length === 0 ? 'SKIPPED' : (allAccepted ? 'ACCEPTED' : 'PENDING'),
+          substitute_assignments: remaining,
+          total_substitutes: remaining.length,
+          accepted_substitutes: acceptedCount,
+        }) : null);
+
+        setLeaveList(prev => prev.map(l => l.id === selectedLeaveForFlow.id ? ({
+          ...l,
+          alternate_faculty_name: updatedNames || undefined,
+          alternate_duty_status: remaining.length === 0 ? 'SKIPPED' : (allAccepted ? 'ACCEPTED' : 'PENDING'),
+          substitute_assignments: remaining,
+          total_substitutes: remaining.length,
+          accepted_substitutes: acceptedCount,
+        }) : l));
+      } else {
+        throw new Error(res.message || 'Failed to remove substitute');
+      }
+    } catch (err: any) {
+      await MySwal.fire({
+        title: 'Error',
+        text: err.message || 'Could not remove substitute.',
         icon: 'error',
         confirmButtonText: 'OK',
         confirmButtonColor: theme === 'dark' ? 'hsl(var(--primary))' : '#3b82f6',
@@ -1255,8 +1320,8 @@ const LeaveRequests = React.forwardRef<HTMLDivElement, any>((props, ref) => {
         const isMultiDay = Boolean(dateRange?.from && dateRange?.to && !isSameDay(dateRange.from, dateRange.to));
         if (isMultiDay && perDayCoverage) {
           const firstId = Object.entries(perDayAssignments)
-            .filter(([d, fid]) => Boolean(fid) && d >= startDateStr && d <= endDateStr)
-            .map(([, fid]) => fid)[0];
+            .filter(([d, fids]) => Array.isArray(fids) && fids.length > 0 && d >= startDateStr && d <= endDateStr)
+            .flatMap(([, fids]) => fids)[0];
           return firstId ? parseInt(firstId) : null;
         }
         return (selectedAlternateFaculties.length > 0)
@@ -1268,8 +1333,8 @@ const LeaveRequests = React.forwardRef<HTMLDivElement, any>((props, ref) => {
         if (isMultiDay && perDayCoverage) {
           return Array.from(new Set(
             Object.entries(perDayAssignments)
-              .filter(([d, fid]) => Boolean(fid) && d >= startDateStr && d <= endDateStr)
-              .map(([, fid]) => parseInt(fid))
+              .filter(([d, fids]) => Array.isArray(fids) && fids.length > 0 && d >= startDateStr && d <= endDateStr)
+              .flatMap(([, fids]) => fids.map((fid) => parseInt(fid)))
           ));
         }
         return selectedAlternateFaculties.length > 0
@@ -1278,8 +1343,8 @@ const LeaveRequests = React.forwardRef<HTMLDivElement, any>((props, ref) => {
       })(),
       alternate_faculty_schedule: (perDayCoverage && dateRange?.from && dateRange?.to && !isSameDay(dateRange.from, dateRange.to))
         ? Object.entries(perDayAssignments)
-            .filter(([d, fid]) => Boolean(fid) && d >= startDateStr && d <= endDateStr)
-            .map(([date, fid]) => ({ date, faculty_id: parseInt(fid) }))
+            .filter(([d, fids]) => Array.isArray(fids) && fids.length > 0 && d >= startDateStr && d <= endDateStr)
+            .flatMap(([date, fids]) => fids.map((fid) => ({ date, faculty_id: parseInt(fid) })))
         : undefined,
       od_purpose_category: leaveType === 'od' ? odPurposeCategory : undefined,
     };
@@ -2886,36 +2951,105 @@ const LeaveRequests = React.forwardRef<HTMLDivElement, any>((props, ref) => {
                               {days.map((d) => {
                                 const dateKey = format(d, 'yyyy-MM-dd');
                                 return (
-                                  <div key={dateKey} className="flex items-center justify-between gap-3">
-                                    <span className="text-xs font-medium min-w-[110px]">
-                                      {format(d, 'EEE, MMM dd')}
-                                    </span>
-                                    <Select
-                                      value={perDayAssignments[dateKey] || ''}
-                                      onValueChange={(val) =>
-                                        setPerDayAssignments((prev) => ({
-                                          ...prev,
-                                          [dateKey]: val,
-                                        }))
-                                      }
-                                    >
-                                      <SelectTrigger
-                                        className={`flex-1 h-8 text-xs ${
-                                          theme === 'dark'
-                                            ? 'bg-background border-border text-foreground'
-                                            : 'bg-white border-gray-300 text-gray-900'
-                                        }`}
-                                      >
-                                        <SelectValue placeholder="Select colleague..." />
-                                      </SelectTrigger>
-                                      <SelectContent>
-                                        {availableColleagues.map((col) => (
-                                          <SelectItem key={col.id} value={col.id.toString()}>
-                                            {col.name} ({col.role_display || col.role})
-                                          </SelectItem>
-                                        ))}
-                                      </SelectContent>
-                                    </Select>
+                                  <div key={dateKey} className="space-y-1.5">
+                                    <div className="flex items-center justify-between gap-3">
+                                      <span className="text-xs font-medium min-w-[110px]">
+                                        {format(d, 'EEE, MMM dd')}
+                                      </span>
+                                      <Popover>
+                                        <PopoverTrigger asChild>
+                                          <Button
+                                            type="button"
+                                            variant="outline"
+                                            className={`flex-1 min-w-0 h-8 justify-between text-xs font-normal overflow-hidden ${
+                                              theme === 'dark'
+                                                ? 'bg-background border-border text-foreground'
+                                                : 'bg-white border-gray-300 text-gray-900'
+                                            }`}
+                                          >
+                                            <span className="truncate min-w-0 text-left">
+                                              {(perDayAssignments[dateKey] || []).length > 0
+                                                ? `${(perDayAssignments[dateKey] || []).length} colleague(s) selected`
+                                                : 'Select colleague(s)...'}
+                                            </span>
+                                            {(perDayAssignments[dateKey] || []).length > 0 && (
+                                              <span className="ml-2 text-[10px] px-1.5 py-0.2 rounded-full bg-primary/15 text-primary font-semibold shrink-0">
+                                                {(perDayAssignments[dateKey] || []).length}
+                                              </span>
+                                            )}
+                                          </Button>
+                                        </PopoverTrigger>
+                                        <PopoverContent align="start" className={`w-[var(--radix-popover-trigger-width)] min-w-[280px] p-2 ${theme === 'dark' ? 'bg-card border-border text-foreground' : 'bg-white border-gray-200'}`}>
+                                          <div className={`max-h-60 overflow-y-auto rounded-md border divide-y ${theme === 'dark' ? 'bg-background border-border divide-border/50' : 'bg-white border-gray-200 divide-gray-100'}`}>
+                                            {availableColleagues.map((col) => {
+                                              const idStr = col.id.toString();
+                                              const checked = (perDayAssignments[dateKey] || []).includes(idStr);
+                                              return (
+                                                <label
+                                                  key={col.id}
+                                                  className={`flex items-center gap-2.5 p-2 cursor-pointer text-xs transition-colors hover:bg-muted/40 ${checked ? (theme === 'dark' ? 'bg-primary/10' : 'bg-primary/5 font-medium') : ''}`}
+                                                >
+                                                  <Checkbox
+                                                    checked={checked}
+                                                    onCheckedChange={() => {
+                                                      setKnownColleagues((prev) =>
+                                                        prev.some((c) => c.id.toString() === idStr) ? prev : [...prev, col]
+                                                      );
+                                                      setPerDayAssignments((prev) => {
+                                                        const curList = prev[dateKey] || [];
+                                                        const nextList = curList.includes(idStr)
+                                                          ? curList.filter((x) => x !== idStr)
+                                                          : [...curList, idStr];
+                                                        return { ...prev, [dateKey]: nextList };
+                                                      });
+                                                    }}
+                                                    className="shrink-0"
+                                                  />
+                                                  <span className="truncate flex-1 text-foreground">
+                                                    {col.name}
+                                                  </span>
+                                                  <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-muted text-muted-foreground shrink-0">
+                                                    {(col.role_display || col.role || '').replace('_', ' ')}
+                                                  </span>
+                                                </label>
+                                              );
+                                            })}
+                                          </div>
+                                        </PopoverContent>
+                                      </Popover>
+                                    </div>
+                                    {(perDayAssignments[dateKey] || []).length > 0 && (
+                                      <div className="flex flex-wrap gap-1.5 pl-[122px]">
+                                        {(perDayAssignments[dateKey] || []).map((idStr) => {
+                                          const colObj = availableColleagues.find((c) => c.id.toString() === idStr) || knownColleagues.find((c) => c.id.toString() === idStr);
+                                          return (
+                                            <span
+                                              key={idStr}
+                                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border ${
+                                                theme === 'dark'
+                                                  ? 'bg-primary/15 text-primary border-primary/30'
+                                                  : 'bg-primary/10 text-primary border-primary/20'
+                                              }`}
+                                            >
+                                              <span>{colObj?.name || idStr}</span>
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  setPerDayAssignments((prev) => ({
+                                                    ...prev,
+                                                    [dateKey]: (prev[dateKey] || []).filter((x) => x !== idStr),
+                                                  }))
+                                                }
+                                                className="hover:text-rose-500 transition-colors"
+                                                title="Remove"
+                                              >
+                                                <X className="w-3 h-3" />
+                                              </button>
+                                            </span>
+                                          );
+                                        })}
+                                      </div>
+                                    )}
                                   </div>
                                 );
                               })}
@@ -3648,7 +3782,7 @@ const LeaveRequests = React.forwardRef<HTMLDivElement, any>((props, ref) => {
             onInteractOutside={(e) => {
               if (document.querySelector('.swal2-container')) e.preventDefault();
             }}
-            className={theme === 'dark' ? 'bg-card text-foreground border border-border max-w-[95%] sm:max-w-xl mx-auto rounded-xl p-5 sm:p-6 max-h-[90vh] overflow-y-auto' : 'bg-white text-gray-900 border border-gray-200 max-w-[95%] sm:max-w-xl mx-auto rounded-xl p-5 sm:p-6 max-h-[90vh] overflow-y-auto'}
+            className={theme === 'dark' ? 'bg-card text-foreground border border-border w-[95vw] max-w-[95vw] sm:max-w-xl mx-auto rounded-xl p-4 sm:p-6 max-h-[90vh] overflow-y-auto overflow-x-hidden' : 'bg-white text-gray-900 border border-gray-200 w-[95vw] max-w-[95vw] sm:max-w-xl mx-auto rounded-xl p-4 sm:p-6 max-h-[90vh] overflow-y-auto overflow-x-hidden'}
           >
             <DialogHeader>
               <div className="flex items-center justify-between gap-2 pr-4">
@@ -3762,7 +3896,7 @@ const LeaveRequests = React.forwardRef<HTMLDivElement, any>((props, ref) => {
                                 const isSubAcc = sub.status === 'ACCEPTED';
                                 const isSubDec = sub.status === 'DECLINED';
                                 return (
-                                  <div key={sub.id || sIdx} className={`p-2 rounded-md border flex items-center justify-between gap-2 text-xs ${
+                                  <div key={sub.id || sIdx} className={`p-2.5 rounded-md border flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs ${
                                     isSubAcc
                                       ? (theme === 'dark' ? 'bg-emerald-950/20 border-emerald-800/40' : 'bg-emerald-50/60 border-emerald-200')
                                       : isSubDec
@@ -3793,28 +3927,41 @@ const LeaveRequests = React.forwardRef<HTMLDivElement, any>((props, ref) => {
                                         </div>
                                       )}
                                     </div>
-                                    <span className={`px-2 py-0.5 rounded-full text-[9px] font-semibold shrink-0 ${
-                                      isSubAcc
-                                        ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400'
-                                        : isSubDec
-                                          ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:text-rose-400'
-                                          : 'bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400'
-                                    }`}>
-                                      {sub.status}
-                                    </span>
-                                    {!isSubAcc && (selectedLeaveForFlow.alternate_duty_status === 'DECLINED' ||
-                                      (selectedLeaveForFlow.current_stage === 'alternate_duty' && selectedLeaveForFlow.status === 'Pending')) && (
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            setRenominatingAssignmentId(sub.id);
-                                            handleStartRenominating();
-                                          }}
-                                          className="text-[10px] font-semibold text-primary hover:underline shrink-0 ml-1"
-                                        >
-                                          Change
-                                        </button>
-                                    )}
+                                    <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
+                                      <span className={`px-2 py-0.5 rounded-full text-[9px] font-semibold shrink-0 ${
+                                        isSubAcc
+                                          ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400'
+                                          : isSubDec
+                                            ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:text-rose-400'
+                                            : 'bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400'
+                                      }`}>
+                                        {sub.status}
+                                      </span>
+                                      {!isSubAcc && (selectedLeaveForFlow.alternate_duty_status === 'DECLINED' ||
+                                        (selectedLeaveForFlow.current_stage === 'alternate_duty' && selectedLeaveForFlow.status === 'Pending')) && (
+                                          <div className="flex items-center gap-2 shrink-0 ml-1">
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                setRenominatingAssignmentId(sub.id);
+                                                handleStartRenominating();
+                                              }}
+                                              className="text-[10px] font-semibold text-primary hover:underline"
+                                            >
+                                              Change
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => handleRemoveSubstitute(sub, sIdx)}
+                                              disabled={renominatingLoading}
+                                              className="text-rose-500 hover:text-rose-600 transition-colors disabled:opacity-50"
+                                              title="Remove substitute"
+                                            >
+                                              <Trash2 className="w-3.5 h-3.5" />
+                                            </button>
+                                          </div>
+                                      )}
+                                    </div>
                                   </div>
                                 );
                               })}
@@ -3872,9 +4019,6 @@ const LeaveRequests = React.forwardRef<HTMLDivElement, any>((props, ref) => {
                                       onValueChange={(val) => {
                                         setRenominateRole(val);
                                         setRenominateBranch('');
-                                        setNewColleagueId('');
-                                        setRenominateColleagueIds([]);
-                                        setKnownRenominateColleagues([]);
                                         setRenominateSearchQuery('');
                                       }}
                                     >
@@ -3989,37 +4133,91 @@ const LeaveRequests = React.forwardRef<HTMLDivElement, any>((props, ref) => {
                                           });
                                         }
                                         setRenominateColleagueIds(prev => {
-                                          const next = prev.includes(idStr) ? [] : [idStr];
+                                          const next = prev.includes(idStr)
+                                            ? prev.filter(x => x !== idStr)
+                                            : [...prev, idStr];
                                           setNewColleagueId(next[0] || '');
                                           return next;
                                         });
                                       };
 
                                       return (
-                                        <Select
-                                          value={renominateColleagueIds[0] || undefined}
-                                          onValueChange={(val) => {
-                                            const found = renominateColleagues.find((c) => c.id.toString() === val) || knownRenominateColleagues.find((c) => c.id.toString() === val);
-                                            if (found) {
-                                              setKnownRenominateColleagues((prev) =>
-                                                prev.some((c) => c.id.toString() === val) ? prev : [...prev, found]
-                                              );
-                                            }
-                                            setRenominateColleagueIds([val]);
-                                            setNewColleagueId(val);
-                                          }}
-                                        >
-                                          <SelectTrigger className={`h-8 text-xs ${theme === 'dark' ? 'bg-card border-border' : 'bg-white'}`}>
-                                            <SelectValue placeholder="Select colleague..." />
-                                          </SelectTrigger>
-                                          <SelectContent className={`max-h-[220px] ${theme === 'dark' ? 'bg-card border-border text-foreground' : ''}`}>
-                                            {renominateColleagues.map((c) => (
-                                              <SelectItem key={c.id} value={c.id.toString()} className="text-xs">
-                                                {c.name}{c.role ? ` (${c.role})` : ''}
-                                              </SelectItem>
-                                            ))}
-                                          </SelectContent>
-                                        </Select>
+                                        <div className="space-y-2 min-w-0 w-full">
+                                          <Popover>
+                                            <PopoverTrigger asChild>
+                                              <Button
+                                                type="button"
+                                                variant="outline"
+                                                className={`w-full max-w-full min-w-0 h-8 justify-between text-xs font-normal overflow-hidden ${theme === 'dark' ? 'bg-card border-border text-foreground' : 'bg-white text-gray-900'}`}
+                                              >
+                                                <span className="truncate min-w-0 text-left">
+                                                  {renominateColleagueIds.length > 0
+                                                    ? `${renominateColleagueIds.length} colleague(s) selected`
+                                                    : 'Select colleague(s)...'}
+                                                </span>
+                                                {renominateColleagueIds.length > 0 && (
+                                                  <span className="ml-2 text-[10px] px-1.5 py-0.2 rounded-full bg-primary/15 text-primary font-semibold shrink-0">
+                                                    {renominateColleagueIds.length}
+                                                  </span>
+                                                )}
+                                              </Button>
+                                            </PopoverTrigger>
+                                            <PopoverContent align="start" className={`w-[var(--radix-popover-trigger-width)] min-w-[260px] max-w-[90vw] p-2 ${theme === 'dark' ? 'bg-card border-border text-foreground' : 'bg-white border-gray-200'}`}>
+                                              <div className={`max-h-56 overflow-y-auto rounded-md border divide-y ${theme === 'dark' ? 'bg-background border-border divide-border/50' : 'bg-white border-gray-200 divide-gray-100'}`}>
+                                                {renominateColleagues.map((c) => {
+                                                  const idStr = c.id.toString();
+                                                  const checked = renominateColleagueIds.includes(idStr);
+                                                  return (
+                                                    <label
+                                                      key={c.id}
+                                                      className={`flex items-center gap-2.5 p-2 cursor-pointer text-xs transition-colors hover:bg-muted/40 ${checked ? (theme === 'dark' ? 'bg-primary/10' : 'bg-primary/5 font-medium') : ''}`}
+                                                    >
+                                                      <Checkbox
+                                                        checked={checked}
+                                                        onCheckedChange={() => toggleRenomColleague(idStr)}
+                                                        className="shrink-0"
+                                                      />
+                                                      <span className="truncate flex-1 text-foreground">
+                                                        {c.name}
+                                                      </span>
+                                                      {c.role && (
+                                                        <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-muted text-muted-foreground shrink-0">
+                                                          {c.role.replace('_', ' ')}
+                                                        </span>
+                                                      )}
+                                                    </label>
+                                                  );
+                                                })}
+                                              </div>
+                                            </PopoverContent>
+                                          </Popover>
+                                          {renominateColleagueIds.length > 0 && (
+                                            <div className="flex flex-wrap gap-1.5">
+                                              {renominateColleagueIds.map((idStr) => {
+                                                const colObj = renominateColleagues.find((c) => c.id.toString() === idStr) || knownRenominateColleagues.find((c) => c.id.toString() === idStr);
+                                                return (
+                                                  <span
+                                                    key={idStr}
+                                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border ${theme === 'dark'
+                                                      ? 'bg-primary/15 text-primary border-primary/30'
+                                                      : 'bg-primary/10 text-primary border-primary/20'
+                                                    }`}
+                                                  >
+                                                    <span>{colObj?.name || idStr}</span>
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => toggleRenomColleague(idStr)}
+                                                      className="hover:text-rose-500 transition-colors"
+                                                      title="Remove"
+                                                    >
+                                                      <X className="w-3 h-3" />
+                                                    </button>
+                                                  </span>
+                                                );
+                                              })}
+                                            </div>
+                                          )}
+                                        </div>
                                       );
                                     })()}
                                   </div>
