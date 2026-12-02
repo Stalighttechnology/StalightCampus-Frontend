@@ -143,28 +143,20 @@ const HODLeavesManagement = ({ setError, toast, userRole }: HODLeavesManagementP
   const [roleFilter, setRoleFilter] = useState("All");
 
   const canTakeAction = (leave: LeaveRequest) => {
-    if (leave.status !== "Pending") return false;
+    if (leave.status !== "Pending" && leave.status !== "Past Due") return false;
     const role = (userRole || "").toLowerCase();
-    const stage = (leave.current_stage || "").toLowerCase();
 
-    if (role === "hod") {
-      return stage === "hod" && leave.hod_approval_status !== "APPROVED";
+    if (role === "hod" && leave.hod_approval_status === "APPROVED") {
+      return false;
     }
-    if (role === "dean") {
-      return stage === "dean" && leave.intermediate_approval_status !== "APPROVED";
+    if (role === "dean" && leave.intermediate_approval_status === "APPROVED") {
+      return false;
     }
-    if (!role || ["principal", "org_admin", "superadmin", "admin"].includes(role)) {
-      return stage === "principal" && leave.principal_approval_status !== "APPROVED";
-    }
-    if (stage === role && leave.intermediate_approval_status !== "APPROVED") {
-      return true;
-    }
-    return false;
+    return true;
   };
 
   const getActionPendingLabel = (leave: LeaveRequest) => {
-    if (leave.status === "Past Due") return "Action Expired";
-    if (leave.status !== "Pending") return null;
+    if (leave.status !== "Pending" && leave.status !== "Past Due") return null;
     const role = (userRole || "").toLowerCase();
     const stage = (leave.current_stage || "").toLowerCase();
 
@@ -408,7 +400,6 @@ const HODLeavesManagement = ({ setError, toast, userRole }: HODLeavesManagementP
         return {
           statusCategory: displayStatus,
           row: {
-            "ID": leave.id,
             "Applicant Name": applicantName,
             "Role": leave.role || "staff",
             "Department": leave.branch || "N/A",
@@ -427,7 +418,7 @@ const HODLeavesManagement = ({ setError, toast, userRole }: HODLeavesManagementP
       });
 
       const headers = [
-        "ID", "Applicant Name", "Role", "Department", "Title", "Leave Type",
+        "Applicant Name", "Role", "Department", "Title", "Leave Type",
         "From Date", "To Date", "Time / Session", "Reason", "Status",
         "Current Stage", "HOD Approval", "Principal Approval"
       ];

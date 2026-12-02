@@ -336,7 +336,7 @@ const LeaveManagement = () => {
           hod_approval_status: req.hod_approval_status,
           hod_reviewed_by_name: req.hod_reviewed_by_name,
           current_stage: req.current_stage,
-          canApprove: isPending && isAtHod && !isHodApproved && !isPastDue
+          canApprove: isPending && isAtHod && !isHodApproved
         };
       });
 
@@ -778,8 +778,8 @@ const LeaveManagement = () => {
                       </div> :
 
                       <div className="pt-2 text-center border-t border-border/30">
-                        <span className={`text-xs ${row.status === "Past Due" ? (theme === 'dark' ? 'text-orange-400 font-medium' : 'text-orange-600 font-medium') : (theme === 'dark' ? 'text-muted-foreground' : 'text-gray-500')}`}>
-                          {row.status === "Past Due" ? "Action Expired" : row.status.startsWith("Endorsed") ? "Endorsed (Forwarded to Next Authority)" : "No action needed"}
+                        <span className={`text-xs ${theme === 'dark' ? 'text-muted-foreground' : 'text-gray-500'}`}>
+                          {row.status.startsWith("Endorsed") ? "Endorsed (Forwarded to Next Authority)" : "No action needed"}
                         </span>
                       </div>
                     }
@@ -945,8 +945,8 @@ const LeaveManagement = () => {
                               </Button>
                             </div> :
 
-                            <span className={`text-xs ${row.status === "Past Due" ? (theme === 'dark' ? 'text-orange-400 font-medium' : 'text-orange-600 font-medium') : (theme === 'dark' ? 'text-muted-foreground' : 'text-gray-500')}`}>
-                              {row.status === "Past Due" ? "Action Expired" : row.status.startsWith("Endorsed") ? "Endorsed (Forwarded to Next Authority)" : "No action needed"}
+                            <span className={`text-xs ${theme === 'dark' ? 'text-muted-foreground' : 'text-gray-500'}`}>
+                              {row.status.startsWith("Endorsed") ? "Endorsed (Forwarded to Next Authority)" : "No action needed"}
                             </span>
                           }
                         </td>
