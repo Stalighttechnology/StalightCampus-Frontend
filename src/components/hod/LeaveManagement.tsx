@@ -277,11 +277,25 @@ const LeaveManagement = () => {
         const isAtHod = req.current_stage === "hod";
 
         let isPastDue = false;
-        if (isPending) {
+        if (isPending && req.end_date) {
           try {
-            const end = new Date(req.end_date);
-            const endDateOnly = new Date(end.getFullYear(), end.getMonth(), end.getDate());
-            isPastDue = endDateOnly < todayDateOnly;
+            const parts = String(req.end_date).slice(0, 10).split('-').map(Number);
+            const endDateOnly = parts.length === 3 ? new Date(parts[0], parts[1] - 1, parts[2]) : new Date(req.end_date);
+            endDateOnly.setHours(0, 0, 0, 0);
+            if (endDateOnly < todayDateOnly) {
+              isPastDue = true;
+            } else if (endDateOnly.getTime() === todayDateOnly.getTime() && req.end_time) {
+              const m = String(req.end_time).trim().match(/^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$/i);
+              if (m) {
+                let hr = parseInt(m[1], 10);
+                const min = parseInt(m[2], 10);
+                const ampm = m[3]?.toUpperCase();
+                if (ampm === 'PM' && hr < 12) hr += 12;
+                if (ampm === 'AM' && hr === 12) hr = 0;
+                const endDt = new Date(today.getFullYear(), today.getMonth(), today.getDate(), hr, min, 0);
+                isPastDue = today > endDt;
+              }
+            }
           } catch {
             isPastDue = false;
           }
