@@ -24,6 +24,7 @@ const FaceRecognition = lazy(() => import("../student/FaceRecognition"));
 const StudentDashboardOverview = lazy(() => import("../student/StudentDashboardOverview"));
 const StudyMaterialsStudent = lazy(() => import("../student/StudyMaterial"));
 const StudentAssignments = lazy(() => import("../student/StudentAssignments"));
+const StudentMCQTests = lazy(() => import("../student/StudentMCQTests"));
 const StudentSyllabus = lazy(() => import("../student/StudentSyllabus"));
 const AIInterview = lazy(() => import("../student/AIInterview"));
 const StudentHostelDetails = lazy(() => import("../student/StudentHostelDetails"));
@@ -146,6 +147,8 @@ const StudentDashboard = ({ user, setPage }: StudentDashboardProps) => {
         return <StudyMaterialsStudent />;
       case "student-assignment":
         return <StudentAssignments readOnly={false} />;
+      case "student-mcq-tests":
+        return <StudentMCQTests />;
       case "study-mode":
         return <Chat role="student" />;
       case "ai-interview":

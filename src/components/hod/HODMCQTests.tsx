@@ -1,0 +1,1006 @@
+import React, { useState, useEffect, useCallback } from "react";
+import { useTheme } from "../../context/ThemeContext";
+import { useToast } from "../../hooks/use-toast";
+import { getTerm } from "../../utils/institutionConfig";
+import {
+  fetchHODMCQMetadata,
+  fetchHODMCQTests,
+  createHODMCQTest,
+  fetchHODMCQTestDetail,
+  updateHODMCQTest,
+  updateHODMCQTestStatus,
+  deleteHODMCQTest,
+  fetchHODMCQTestResults,
+  fetchHODMCQAttemptDetail,
+} from "../../utils/mcq_api";
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "../ui/card";
+import { Button } from "../ui/button";
+import { Input } from "../ui/input";
+import { Label } from "../ui/label";
+import { Textarea } from "../ui/textarea";
+import { Badge } from "../ui/badge";
+import { Switch } from "../ui/switch";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../ui/dialog";
+import { SkeletonList } from "../ui/skeleton";
+import { MCQQuestionBreakdown } from "../common/MCQQuestionBreakdown";
+import { MCQMonitoringLogs } from "../common/MCQMonitoringLogs";
+import {
+  Plus,
+  ClipboardCheck,
+  Search,
+  Eye,
+  Trash2,
+  ShieldCheck,
+  Clock,
+  CheckCircle2,
+  XCircle,
+  AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
+  ArrowLeft,
+  Users,
+  Award,
+  Loader2,
+  Pencil,
+} from "lucide-react";
+
+interface QuestionDraft {
+  id?: number;
+  question_text: string;
+  option_a: string;
+  option_b: string;
+  option_c: string;
+  option_d: string;
+  correct_option: "A" | "B" | "C" | "D";
+  explanation: string;
+}
+
+const emptyQuestion = (): QuestionDraft => ({
+  question_text: "",
+  option_a: "",
+  option_b: "",
+  option_c: "",
+  option_d: "",
+  correct_option: "A",
+  explanation: "",
+});
+
+const HODMCQTests: React.FC = () => {
+  const { theme } = useTheme();
+  const { toast } = useToast();
+  const semTerm = getTerm("semester") || "Semester";
+
+  const [activeTab, setActiveTab] = useState<"history" | "create" | "results">("history");
+
+  // Metadata
+  const [semesters, setSemesters] = useState<any[]>([]);
+  const [sections, setSections] = useState<any[]>([]);
+  const [subjects, setSubjects] = useState<any[]>([]);
+
+  // History list & filters
+  const [tests, setTests] = useState<any[]>([]);
+  const [loadingTests, setLoadingTests] = useState(true);
+  const [filterSem, setFilterSem] = useState("all");
+  const [filterSubject, setFilterSubject] = useState("all");
+  const [filterStatus, setFilterStatus] = useState("all");
+  const [filterPattern, setFilterPattern] = useState("all");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [page, setPage] = useState(1);
+  const [pagination, setPagination] = useState<any>(null);
+
+  // Create test form
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [examPattern, setExamPattern] = useState<"neet" | "jee" | "custom">("neet");
+  const [selectedSem, setSelectedSem] = useState("");
+  const [selectedSection, setSelectedSection] = useState("all");
+  const [selectedSubject, setSelectedSubject] = useState("");
+  const [durationMinutes, setDurationMinutes] = useState("60");
+  const [questionCount, setQuestionCount] = useState("5");
+  const [marksPerQ, setMarksPerQ] = useState("4");
+  const [negativeMarks, setNegativeMarks] = useState("1");
+  const [startTime, setStartTime] = useState("");
+  const [endTime, setEndTime] = useState("");
+  const [enableMonitoring, setEnableMonitoring] = useState(true);
+  const [requireFullscreen, setRequireFullscreen] = useState(true);
+  const [maxTabSwitches, setMaxTabSwitches] = useState("3");
+  const [autoSubmitOnViolation, setAutoSubmitOnViolation] = useState(true);
+  const [shuffleQuestions, setShuffleQuestions] = useState(false);
+  const [showResultsImmediately, setShowResultsImmediately] = useState(true);
+  const [questions, setQuestions] = useState<QuestionDraft[]>(() => Array.from({ length: 5 }, emptyQuestion));
+  const [submittingTest, setSubmittingTest] = useState(false);
+  const [editingTestId, setEditingTestId] = useState<number | null>(null);
+  const [loadingEdit, setLoadingEdit] = useState(false);
+
+  // Results view state
+  const [selectedTest, setSelectedTest] = useState<any>(null);
+  const [attempts, setAttempts] = useState<any[]>([]);
+  const [loadingResults, setLoadingResults] = useState(false);
+  const [resPage, setResPage] = useState(1);
+  const [resPagination, setResPagination] = useState<any>(null);
+  const [resSearch, setResSearch] = useState("");
+  const [resStatus, setResStatus] = useState("all");
+  const [resSection, setResSection] = useState("all");
+
+  // Student drill-down modal
+  const [detailOpen, setDetailOpen] = useState(false);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailData, setDetailData] = useState<any>(null);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await fetchHODMCQMetadata();
+        if (res.success) {
+          setSemesters(res.semesters || []);
+          setSections(res.sections || []);
+          setSubjects(res.subjects || []);
+        }
+      } catch {
+        toast({ variant: "destructive", title: "Error", description: "Failed to load academic metadata." });
+      }
+    })();
+  }, []);
+
+  const loadTests = useCallback(async () => {
+    setLoadingTests(true);
+    try {
+      const res = await fetchHODMCQTests({
+        page,
+        page_size: 10,
+        semester_id: filterSem,
+        subject_id: filterSubject,
+        status: filterStatus,
+        exam_pattern: filterPattern,
+        search: searchQuery,
+      });
+      if (res.success) {
+        setTests(res.tests || []);
+        setPagination(res.pagination || null);
+      }
+    } finally {
+      setLoadingTests(false);
+    }
+  }, [page, filterSem, filterSubject, filterStatus, filterPattern, searchQuery]);
+
+  useEffect(() => {
+    loadTests();
+  }, [loadTests]);
+
+  const loadResults = useCallback(async () => {
+    if (!selectedTest) return;
+    setLoadingResults(true);
+    try {
+      const res = await fetchHODMCQTestResults(selectedTest.id, {
+        page: resPage,
+        page_size: 15,
+        status: resStatus,
+        section_id: resSection,
+        search: resSearch,
+      });
+      if (res.success) {
+        setAttempts(res.attempts || []);
+        setResPagination(res.pagination || null);
+      }
+    } finally {
+      setLoadingResults(false);
+    }
+  }, [selectedTest, resPage, resStatus, resSection, resSearch]);
+
+  useEffect(() => {
+    if (activeTab === "results" && selectedTest) loadResults();
+  }, [activeTab, selectedTest, loadResults]);
+
+  const handleQuestionCountChange = (val: string) => {
+    setQuestionCount(val);
+    const n = parseInt(val, 10);
+    if (!Number.isFinite(n) || n < 1 || n > 200) return;
+    setQuestions((prev) => {
+      if (n === prev.length) return prev;
+      if (n > prev.length) {
+        return [...prev, ...Array.from({ length: n - prev.length }, emptyQuestion)];
+      }
+      return prev.slice(0, n);
+    });
+  };
+
+  const applyPatternPreset = (pattern: "neet" | "jee" | "custom") => {
+    setExamPattern(pattern);
+    if (pattern === "neet" || pattern === "jee") {
+      setMarksPerQ("4");
+      setNegativeMarks("1");
+      setEnableMonitoring(true);
+      setRequireFullscreen(true);
+    } else {
+      setMarksPerQ("1");
+      setNegativeMarks("0");
+    }
+  };
+
+  const updateQuestion = (index: number, field: keyof QuestionDraft, value: string) => {
+    setQuestions((prev) => prev.map((q, i) => (i === index ? { ...q, [field]: value } : q)));
+  };
+
+  const resetForm = () => {
+    setEditingTestId(null);
+    setTitle("");
+    setDescription("");
+    setExamPattern("neet");
+    setSelectedSem("");
+    setSelectedSection("all");
+    setSelectedSubject("");
+    setDurationMinutes("60");
+    setQuestionCount("5");
+    setMarksPerQ("4");
+    setNegativeMarks("1");
+    setStartTime("");
+    setEndTime("");
+    setEnableMonitoring(true);
+    setRequireFullscreen(true);
+    setMaxTabSwitches("3");
+    setAutoSubmitOnViolation(true);
+    setShuffleQuestions(false);
+    setShowResultsImmediately(true);
+    setQuestions(Array.from({ length: 5 }, emptyQuestion));
+  };
+
+  const toLocalInputFormat = (isoStr?: string | null) => {
+    if (!isoStr) return "";
+    const d = new Date(isoStr);
+    if (isNaN(d.getTime())) return "";
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  };
+
+  const handleEditTest = async (testId: number) => {
+    setLoadingEdit(true);
+    try {
+      const res = await fetchHODMCQTestDetail(testId);
+      if (!res.success) {
+        toast({ variant: "destructive", title: "Error", description: res.message || "Failed to load test." });
+        return;
+      }
+      const t = res.test;
+      setEditingTestId(t.id);
+      setTitle(t.title || "");
+      setDescription(t.description || "");
+      setExamPattern(t.exam_pattern || "custom");
+      setSelectedSem(t.semester_id ? String(t.semester_id) : "");
+      setSelectedSection(t.section_id ? String(t.section_id) : "all");
+      setSelectedSubject(t.subject_id ? String(t.subject_id) : "");
+      setDurationMinutes(String(t.duration_minutes ?? 60));
+      setMarksPerQ(String(t.marks_per_question ?? 4));
+      setNegativeMarks(String(t.negative_marks ?? 0));
+      setStartTime(toLocalInputFormat(t.start_time));
+      setEndTime(toLocalInputFormat(t.end_time));
+      setEnableMonitoring(Boolean(t.enable_monitoring));
+      setRequireFullscreen(Boolean(t.require_fullscreen));
+      setMaxTabSwitches(String(t.max_tab_switches ?? 3));
+      setAutoSubmitOnViolation(Boolean(t.auto_submit_on_violation));
+      setShuffleQuestions(Boolean(t.shuffle_questions));
+      setShowResultsImmediately(Boolean(t.show_results_immediately));
+      const loadedQs = (res.questions || []).map((q: any) => ({
+        id: q.id,
+        question_text: q.question_text,
+        option_a: q.option_a,
+        option_b: q.option_b,
+        option_c: q.option_c,
+        option_d: q.option_d,
+        correct_option: q.correct_option,
+        explanation: q.explanation || "",
+      }));
+      setQuestions(loadedQs.length > 0 ? loadedQs : [emptyQuestion()]);
+      setQuestionCount(String(loadedQs.length || 1));
+      setActiveTab("create");
+    } finally {
+      setLoadingEdit(false);
+    }
+  };
+
+  const handleCreateTest = async (publishNow: boolean) => {
+    if (!title.trim() || !selectedSem || !selectedSubject) {
+      toast({ variant: "destructive", title: "Missing Details", description: `Please enter title, ${semTerm}, and subject.` });
+      return;
+    }
+    for (let i = 0; i < questions.length; i++) {
+      const q = questions[i];
+      if (!q.question_text.trim() || !q.option_a.trim() || !q.option_b.trim() || !q.option_c.trim() || !q.option_d.trim()) {
+        toast({ variant: "destructive", title: `Question #${i + 1} Incomplete`, description: "Please fill the question text and all 4 options." });
+        return;
+      }
+    }
+
+    setSubmittingTest(true);
+    try {
+      const payload = {
+        title: title.trim(),
+        description: description.trim(),
+        exam_pattern: examPattern,
+        semester_id: Number(selectedSem),
+        section_id: selectedSection !== "all" ? Number(selectedSection) : null,
+        subject_id: Number(selectedSubject),
+        duration_minutes: Number(durationMinutes) || 60,
+        marks_per_question: Number(marksPerQ) || 4,
+        negative_marks: Number(negativeMarks) || 0,
+        start_time: startTime || null,
+        end_time: endTime || null,
+        enable_monitoring: enableMonitoring,
+        require_fullscreen: requireFullscreen,
+        max_tab_switches: Number(maxTabSwitches) || 3,
+        auto_submit_on_violation: autoSubmitOnViolation,
+        shuffle_questions: shuffleQuestions,
+        show_results_immediately: showResultsImmediately,
+        publish_now: publishNow,
+        questions,
+      };
+      const res = editingTestId
+        ? await updateHODMCQTest(editingTestId, payload)
+        : await createHODMCQTest(payload);
+
+      if (res.success) {
+        toast({
+          title: editingTestId ? "Test Updated!" : publishNow ? "Test Published!" : "Saved as Draft",
+          description: `${res.test.title} (${res.test.total_questions} questions).`,
+        });
+        resetForm();
+        setActiveTab("history");
+        setPage(1);
+        loadTests();
+      } else {
+        toast({ variant: "destructive", title: "Error", description: res.message || "Failed to save test." });
+      }
+    } finally {
+      setSubmittingTest(false);
+    }
+  };
+
+  const handleStatusChange = async (testId: number, status: "draft" | "published" | "closed") => {
+    const res = await updateHODMCQTestStatus(testId, status);
+    if (res.success) {
+      toast({ title: "Updated", description: res.message });
+      loadTests();
+    } else {
+      toast({ variant: "destructive", title: "Error", description: res.message || "Failed to update status." });
+    }
+  };
+
+  const handleDeleteTest = async (testId: number) => {
+    const res = await deleteHODMCQTest(testId);
+    if (res.success) {
+      toast({ title: "Deleted", description: "Test removed." });
+      loadTests();
+    } else {
+      toast({ variant: "destructive", title: "Error", description: res.message || "Failed to delete test." });
+    }
+  };
+
+  const openAttemptDetail = async (attemptId: number) => {
+    if (!selectedTest) return;
+    setDetailOpen(true);
+    setDetailLoading(true);
+    setDetailData(null);
+    try {
+      const res = await fetchHODMCQAttemptDetail(selectedTest.id, attemptId);
+      if (res.success) setDetailData(res);
+    } finally {
+      setDetailLoading(false);
+    }
+  };
+
+  const filteredCreateSubjects = selectedSem
+    ? subjects.filter((s) => String(s.semester_id) === String(selectedSem))
+    : subjects;
+  const filteredCreateSections = selectedSem
+    ? sections.filter((s) => String(s.semester_id) === String(selectedSem))
+    : [];
+  const filteredHistorySubjects = filterSem !== "all"
+    ? subjects.filter((s) => String(s.semester_id) === String(filterSem))
+    : subjects;
+
+  const cardCls = theme === "dark" ? "bg-card border-border" : "bg-white border-gray-200";
+
+  return (
+    <div className="space-y-6 w-full">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
+            <ClipboardCheck className="w-6 h-6 text-primary" />
+            MCQ &amp; Competitive Tests (NEET / JEE)
+          </h1>
+          <p className="text-sm text-muted-foreground mt-1">
+            Create timed, proctored MCQ exams with negative marking for any {semTerm.toLowerCase()} or PUC year, and review student results.
+          </p>
+        </div>
+        {activeTab !== "create" && (
+          <Button onClick={() => { resetForm(); setActiveTab("create"); }} className="gap-2">
+            <Plus className="w-4 h-4" />
+            Create MCQ Test
+          </Button>
+        )}
+      </div>
+
+      <Tabs value={activeTab} onValueChange={(v: any) => setActiveTab(v)} className="w-full">
+        <TabsList className="w-full sm:w-auto flex flex-wrap h-auto justify-start gap-1">
+          <TabsTrigger value="history">Test History</TabsTrigger>
+          <TabsTrigger value="create">{editingTestId ? "Edit Test" : "Create New Test"}</TabsTrigger>
+          {selectedTest && <TabsTrigger value="results" className="max-w-[220px] truncate">Results: {selectedTest.title}</TabsTrigger>}
+        </TabsList>
+
+        {/* ─── TAB 1: TEST HISTORY & FILTERS ──────────────────────────────── */}
+        <TabsContent value="history" className="space-y-4 mt-4">
+          <Card className={cardCls}>
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base">Filter Tests</CardTitle>
+            </CardHeader>
+            <CardContent className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+              <div className="relative">
+                <Search className="w-4 h-4 absolute left-3 top-3 text-muted-foreground" />
+                <Input
+                  placeholder="Search test or subject..."
+                  className="pl-9"
+                  value={searchQuery}
+                  onChange={(e) => { setSearchQuery(e.target.value); setPage(1); }}
+                />
+              </div>
+
+              <Select value={filterSem} onValueChange={(v) => { setFilterSem(v); setFilterSubject("all"); setPage(1); }}>
+                <SelectTrigger><SelectValue placeholder={`All ${semTerm}s`} /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All {semTerm}s</SelectItem>
+                  {semesters.map((s) => (
+                    <SelectItem key={s.id} value={String(s.id)}>
+                      {semTerm} {s.number} ({s.branch_name})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+
+              <Select value={filterSubject} onValueChange={(v) => { setFilterSubject(v); setPage(1); }}>
+                <SelectTrigger><SelectValue placeholder="All Subjects" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Subjects</SelectItem>
+                  {filteredHistorySubjects.map((sub) => (
+                    <SelectItem key={sub.id} value={String(sub.id)}>
+                      {sub.name} ({sub.subject_code})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+
+              <Select value={filterPattern} onValueChange={(v) => { setFilterPattern(v); setPage(1); }}>
+                <SelectTrigger><SelectValue placeholder="All Patterns" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Patterns</SelectItem>
+                  <SelectItem value="neet">NEET Pattern</SelectItem>
+                  <SelectItem value="jee">JEE Pattern</SelectItem>
+                  <SelectItem value="custom">Custom MCQ</SelectItem>
+                </SelectContent>
+              </Select>
+
+              <Select value={filterStatus} onValueChange={(v) => { setFilterStatus(v); setPage(1); }}>
+                <SelectTrigger><SelectValue placeholder="All Statuses" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Statuses</SelectItem>
+                  <SelectItem value="published">Published (Live)</SelectItem>
+                  <SelectItem value="draft">Draft</SelectItem>
+                  <SelectItem value="closed">Closed</SelectItem>
+                </SelectContent>
+              </Select>
+            </CardContent>
+          </Card>
+
+          <Card className={cardCls}>
+            <CardContent className="p-0">
+              {loadingTests ? (
+                <div className="p-6"><SkeletonList items={4} /></div>
+              ) : tests.length === 0 ? (
+                <div className="p-12 text-center text-muted-foreground">
+                  <ClipboardCheck className="w-10 h-10 mx-auto mb-3 opacity-30" />
+                  <p className="font-medium">No MCQ tests found</p>
+                  <p className="text-xs mt-1">Create a new NEET/JEE or custom MCQ test to get started.</p>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Test Title &amp; Subject</TableHead>
+                        <TableHead>{semTerm} / Sec</TableHead>
+                        <TableHead>Marking</TableHead>
+                        <TableHead>Monitoring</TableHead>
+                        <TableHead>Attempts &amp; Avg</TableHead>
+                        <TableHead>Status</TableHead>
+                        <TableHead className="text-right">Actions</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {tests.map((t) => (
+                        <TableRow key={t.id}>
+                          <TableCell>
+                            <div className="font-semibold">{t.title}</div>
+                            <div className="text-xs text-muted-foreground">
+                              {t.subject_name} ({t.subject_code}) · {t.total_questions} Qs · {t.duration_minutes}m
+                            </div>
+                          </TableCell>
+                          <TableCell>
+                            <div className="text-sm font-medium">{semTerm} {t.semester_number}</div>
+                            <div className="text-xs text-muted-foreground">{t.section_name}</div>
+                          </TableCell>
+                          <TableCell>
+                            <Badge variant="outline" className="uppercase mr-1">{t.exam_pattern}</Badge>
+                            <span className="text-xs font-medium text-emerald-600">+{t.marks_per_question}</span>
+                            {" / "}
+                            <span className="text-xs font-medium text-red-500">-{t.negative_marks}</span>
+                          </TableCell>
+                          <TableCell>
+                            {t.enable_monitoring ? (
+                              <Badge variant="secondary" className="gap-1 text-xs">
+                                <ShieldCheck className="w-3 h-3 text-primary" />
+                                Max {t.max_tab_switches} tabs
+                              </Badge>
+                            ) : (
+                              <span className="text-xs text-muted-foreground">Off</span>
+                            )}
+                          </TableCell>
+                          <TableCell>
+                            <div className="text-xs font-medium">{t.submitted_count} / {t.attempt_count} submitted</div>
+                            <div className="text-xs text-muted-foreground">Avg: {t.avg_score} / {t.max_score}</div>
+                          </TableCell>
+                          <TableCell>
+                            <Badge variant={t.status === "published" ? "default" : t.status === "closed" ? "secondary" : "outline"} className="capitalize">
+                              {t.status}
+                            </Badge>
+                          </TableCell>
+                          <TableCell className="text-right space-x-1 whitespace-nowrap">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={loadingEdit}
+                              onClick={() => handleEditTest(t.id)}
+                            >
+                              <Pencil className="w-3.5 h-3.5 mr-1" /> Edit
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => { setSelectedTest(t); setResPage(1); setActiveTab("results"); }}
+                            >
+                              <Eye className="w-3.5 h-3.5 mr-1" /> Results
+                            </Button>
+                            {t.status === "draft" && (
+                              <Button size="sm" onClick={() => handleStatusChange(t.id, "published")}>Publish</Button>
+                            )}
+                            {t.status === "published" && (
+                              <Button size="sm" variant="secondary" onClick={() => handleStatusChange(t.id, "closed")}>Close</Button>
+                            )}
+                            <Button size="sm" variant="ghost" className="text-destructive" onClick={() => handleDeleteTest(t.id)}>
+                              <Trash2 className="w-4 h-4" />
+                            </Button>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
+            </CardContent>
+            {pagination && pagination.total_pages > 1 && (
+              <CardFooter className="flex items-center justify-between border-t py-3">
+                <span className="text-xs text-muted-foreground">
+                  Page {pagination.page} of {pagination.total_pages} ({pagination.total_count} tests)
+                </span>
+                <div className="flex gap-2">
+                  <Button size="sm" variant="outline" disabled={!pagination.has_previous} onClick={() => setPage((p) => p - 1)}>
+                    <ChevronLeft className="w-4 h-4" /> Prev
+                  </Button>
+                  <Button size="sm" variant="outline" disabled={!pagination.has_next} onClick={() => setPage((p) => p + 1)}>
+                    Next <ChevronRight className="w-4 h-4" />
+                  </Button>
+                </div>
+              </CardFooter>
+            )}
+          </Card>
+        </TabsContent>
+
+        {/* ─── TAB 2: CREATE MCQ TEST ─────────────────────────────────────── */}
+        <TabsContent value="create" className="space-y-6 mt-4">
+          <Card className={cardCls}>
+            <CardHeader>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <CardTitle>Test Configuration &amp; Marking Scheme</CardTitle>
+                  <CardDescription>Choose pattern, target {semTerm.toLowerCase()}, negative marks, and proctoring rules.</CardDescription>
+                </div>
+                <div className="flex gap-2 flex-wrap">
+                  <Button type="button" size="sm" variant={examPattern === "neet" ? "default" : "outline"} onClick={() => applyPatternPreset("neet")}>
+                    NEET (+4 / -1)
+                  </Button>
+                  <Button type="button" size="sm" variant={examPattern === "jee" ? "default" : "outline"} onClick={() => applyPatternPreset("jee")}>
+                    JEE (+4 / -1)
+                  </Button>
+                  <Button type="button" size="sm" variant={examPattern === "custom" ? "default" : "outline"} onClick={() => applyPatternPreset("custom")}>
+                    Custom (+1 / 0)
+                  </Button>
+                </div>
+              </div>
+            </CardHeader>
+            <CardContent className="space-y-5">
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                <div className="space-y-1.5">
+                  <Label>Test Title *</Label>
+                  <Input placeholder="e.g., Physics Unit Test 1 (NEET)" value={title} onChange={(e) => setTitle(e.target.value)} />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label>{semTerm} / PUC Year *</Label>
+                  <Select value={selectedSem} onValueChange={(v) => { setSelectedSem(v); setSelectedSubject(""); setSelectedSection("all"); }}>
+                    <SelectTrigger><SelectValue placeholder={`Select ${semTerm}`} /></SelectTrigger>
+                    <SelectContent>
+                      {semesters.map((s) => (
+                        <SelectItem key={s.id} value={String(s.id)}>{semTerm} {s.number} ({s.branch_name})</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label>Subject *</Label>
+                  <Select value={selectedSubject} onValueChange={setSelectedSubject} disabled={!selectedSem}>
+                    <SelectTrigger><SelectValue placeholder="Select Subject" /></SelectTrigger>
+                    <SelectContent>
+                      {filteredCreateSubjects.map((sub) => (
+                        <SelectItem key={sub.id} value={String(sub.id)}>{sub.name} ({sub.subject_code})</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label>Section (Optional)</Label>
+                  <Select value={selectedSection} onValueChange={setSelectedSection} disabled={!selectedSem}>
+                    <SelectTrigger><SelectValue placeholder="All Sections" /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All Sections</SelectItem>
+                      {filteredCreateSections.map((sec) => (
+                        <SelectItem key={sec.id} value={String(sec.id)}>Section {sec.name}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label>Number of Questions *</Label>
+                  <Input type="number" min={1} max={200} value={questionCount} onChange={(e) => handleQuestionCountChange(e.target.value)} />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label>Duration (Minutes) *</Label>
+                  <Input type="number" min={1} max={300} value={durationMinutes} onChange={(e) => setDurationMinutes(e.target.value)} />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label>Marks per Correct Answer</Label>
+                  <Input type="number" step="0.25" min={0.25} value={marksPerQ} onChange={(e) => setMarksPerQ(e.target.value)} />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label>Negative Marks Deduction (0 = None)</Label>
+                  <Input type="number" step="0.25" min={0} value={negativeMarks} onChange={(e) => setNegativeMarks(e.target.value)} />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label>Max Tab Switches Allowed</Label>
+                  <Input type="number" min={1} max={20} value={maxTabSwitches} onChange={(e) => setMaxTabSwitches(e.target.value)} disabled={!enableMonitoring} />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label>Start Window (Optional)</Label>
+                  <Input type="datetime-local" value={startTime} onChange={(e) => setStartTime(e.target.value)} />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label>End Window (Optional)</Label>
+                  <Input type="datetime-local" value={endTime} onChange={(e) => setEndTime(e.target.value)} />
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label>Instructions / Description</Label>
+                <Textarea placeholder="Exam instructions for students..." value={description} onChange={(e) => setDescription(e.target.value)} rows={2} />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 pt-2 border-t">
+                <div className="flex items-center justify-between gap-2 rounded-lg border p-3">
+                  <Label className="text-xs cursor-pointer">Proctored Monitoring</Label>
+                  <Switch checked={enableMonitoring} onCheckedChange={setEnableMonitoring} />
+                </div>
+                <div className="flex items-center justify-between gap-2 rounded-lg border p-3">
+                  <Label className="text-xs cursor-pointer">Require Fullscreen</Label>
+                  <Switch checked={requireFullscreen} onCheckedChange={setRequireFullscreen} disabled={!enableMonitoring} />
+                </div>
+                <div className="flex items-center justify-between gap-2 rounded-lg border p-3">
+                  <Label className="text-xs cursor-pointer">Auto-Submit Violation</Label>
+                  <Switch checked={autoSubmitOnViolation} onCheckedChange={setAutoSubmitOnViolation} disabled={!enableMonitoring} />
+                </div>
+                <div className="flex items-center justify-between gap-2 rounded-lg border p-3">
+                  <Label className="text-xs cursor-pointer">Shuffle Questions</Label>
+                  <Switch checked={shuffleQuestions} onCheckedChange={setShuffleQuestions} />
+                </div>
+                <div className="flex items-center justify-between gap-2 rounded-lg border p-3">
+                  <Label className="text-xs cursor-pointer">Instant Results</Label>
+                  <Switch checked={showResultsImmediately} onCheckedChange={setShowResultsImmediately} />
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Dynamic Questions List */}
+          <div className="space-y-4">
+            {questions.map((q, idx) => (
+              <Card key={idx} className={cardCls}>
+                <CardHeader className="pb-3 flex flex-row items-center justify-between">
+                  <CardTitle className="text-sm font-semibold">Question {idx + 1} of {questions.length}</CardTitle>
+                  <div className="flex items-center gap-2">
+                    <Label className="text-xs">Correct Option:</Label>
+                    <Select value={q.correct_option} onValueChange={(v: any) => updateQuestion(idx, "correct_option", v)}>
+                      <SelectTrigger className="w-24 h-8"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="A">Option A</SelectItem>
+                        <SelectItem value="B">Option B</SelectItem>
+                        <SelectItem value="C">Option C</SelectItem>
+                        <SelectItem value="D">Option D</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  <Textarea
+                    placeholder={`Enter Question ${idx + 1}...`}
+                    value={q.question_text}
+                    onChange={(e) => updateQuestion(idx, "question_text", e.target.value)}
+                    rows={2}
+                  />
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {(["A", "B", "C", "D"] as const).map((opt) => {
+                      const field = `option_${opt.toLowerCase()}` as keyof QuestionDraft;
+                      return (
+                        <div key={opt} className="flex items-center gap-2">
+                          <Badge variant={q.correct_option === opt ? "default" : "outline"} className="w-7 h-7 justify-center shrink-0">
+                            {opt}
+                          </Badge>
+                          <Input
+                            placeholder={`Option ${opt}`}
+                            value={q[field]}
+                            onChange={(e) => updateQuestion(idx, field, e.target.value)}
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <Input
+                    placeholder="Solution / Explanation (optional, shown after submission)"
+                    value={q.explanation}
+                    onChange={(e) => updateQuestion(idx, "explanation", e.target.value)}
+                  />
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+
+          <div className="flex justify-end gap-3 pb-6 flex-wrap">
+            {editingTestId && (
+              <Button variant="ghost" disabled={submittingTest} onClick={() => { resetForm(); setActiveTab("history"); }}>
+                Cancel Edit
+              </Button>
+            )}
+            <Button variant="outline" disabled={submittingTest} onClick={() => handleCreateTest(false)}>
+              {editingTestId ? "Save as Draft" : "Save as Draft"}
+            </Button>
+            <Button disabled={submittingTest} onClick={() => handleCreateTest(true)}>
+              {submittingTest && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
+              {editingTestId ? "Save & Publish Changes" : "Publish Test Now"}
+            </Button>
+          </div>
+        </TabsContent>
+
+        {/* ─── TAB 3: TEST RESULTS & STUDENT BREAKDOWN ────────────────────── */}
+        <TabsContent value="results" className="space-y-4 mt-4">
+          {selectedTest && (
+            <>
+              <div className="flex items-center justify-between flex-wrap gap-3">
+                <Button variant="outline" size="sm" onClick={() => setActiveTab("history")}>
+                  <ArrowLeft className="w-4 h-4 mr-1" /> Back to Tests
+                </Button>
+                <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <Badge variant="outline">{semTerm} {selectedTest.semester_number}</Badge>
+                  <Badge variant="outline">{selectedTest.subject_name}</Badge>
+                  <Badge variant="outline">+{selectedTest.marks_per_question} / -{selectedTest.negative_marks}</Badge>
+                </div>
+              </div>
+
+              <Card className={cardCls}>
+                <CardContent className="p-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="relative">
+                    <Search className="w-4 h-4 absolute left-3 top-3 text-muted-foreground" />
+                    <Input placeholder="Search student name or USN..." className="pl-9" value={resSearch} onChange={(e) => { setResSearch(e.target.value); setResPage(1); }} />
+                  </div>
+                  <Select value={resStatus} onValueChange={(v) => { setResStatus(v); setResPage(1); }}>
+                    <SelectTrigger><SelectValue placeholder="All Statuses" /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All Attempt Statuses</SelectItem>
+                      <SelectItem value="submitted">Submitted</SelectItem>
+                      <SelectItem value="auto_submitted">Auto Submitted</SelectItem>
+                      <SelectItem value="in_progress">In Progress</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <Select value={resSection} onValueChange={(v) => { setResSection(v); setResPage(1); }}>
+                    <SelectTrigger><SelectValue placeholder="All Sections" /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All Sections</SelectItem>
+                      {sections
+                        .filter((sec) => String(sec.semester_id) === String(selectedTest.semester_id))
+                        .map((sec) => (
+                          <SelectItem key={sec.id} value={String(sec.id)}>Section {sec.name}</SelectItem>
+                        ))}
+                    </SelectContent>
+                  </Select>
+                </CardContent>
+              </Card>
+
+              <Card className={cardCls}>
+                <CardContent className="p-0">
+                  {loadingResults ? (
+                    <div className="p-6"><SkeletonList items={5} /></div>
+                  ) : attempts.length === 0 ? (
+                    <div className="p-12 text-center text-muted-foreground">
+                      <Users className="w-10 h-10 mx-auto mb-3 opacity-30" />
+                      <p>No student attempts recorded yet.</p>
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <Table>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead>Student</TableHead>
+                            <TableHead>Sec</TableHead>
+                            <TableHead>Status</TableHead>
+                            <TableHead>C / W / U</TableHead>
+                            <TableHead>Deduction</TableHead>
+                            <TableHead>Net Score</TableHead>
+                            <TableHead>Violations</TableHead>
+                            <TableHead className="text-right">Paper</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {attempts.map((a) => (
+                            <TableRow key={a.id}>
+                              <TableCell>
+                                <div className="font-semibold">{a.student_name}</div>
+                                <div className="text-xs text-muted-foreground">{a.usn}</div>
+                              </TableCell>
+                              <TableCell>{a.section_name}</TableCell>
+                              <TableCell>
+                                <Badge variant={a.status === "auto_submitted" ? "destructive" : a.status === "submitted" ? "default" : "secondary"} className="capitalize">
+                                  {a.status.replace("_", " ")}
+                                </Badge>
+                              </TableCell>
+                              <TableCell className="text-xs">
+                                <span className="text-emerald-600 font-semibold">{a.correct_count}</span> /{" "}
+                                <span className="text-red-500 font-semibold">{a.wrong_count}</span> /{" "}
+                                <span className="text-muted-foreground">{a.unattempted_count}</span>
+                              </TableCell>
+                              <TableCell className="text-xs text-red-500 font-medium">-{a.negative_marks_deducted}</TableCell>
+                              <TableCell className="font-bold">
+                                {a.net_score} / {a.max_score} <span className="text-xs font-normal text-muted-foreground">({a.percentage}%)</span>
+                              </TableCell>
+                              <TableCell>
+                                {(a.violation_count || a.tab_switch_count || a.fullscreen_exit_count) > 0 ? (
+                                  <div className="flex flex-wrap gap-1">
+                                    {(a.tab_warnings ?? (a.tab_switch_count || 0) + (a.fullscreen_exit_count || 0)) > 0 && (
+                                      <Badge variant="destructive" className="text-[10px] gap-1">
+                                        <AlertTriangle className="w-2.5 h-2.5" /> Tab: {a.tab_warnings ?? (a.tab_switch_count || 0) + (a.fullscreen_exit_count || 0)}
+                                      </Badge>
+                                    )}
+                                    {(a.mic_warnings || 0) > 0 && (
+                                      <Badge variant="outline" className="text-[10px] border-amber-500/60 text-amber-700 dark:text-amber-300">
+                                        Mic: {a.mic_warnings}
+                                      </Badge>
+                                    )}
+                                    {(a.camera_warnings || 0) > 0 && (
+                                      <Badge variant="outline" className="text-[10px] border-purple-500/60 text-purple-600 dark:text-purple-400">
+                                        Cam: {a.camera_warnings}
+                                      </Badge>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <span className="text-xs text-emerald-600">Clean</span>
+                                )}
+                              </TableCell>
+                              <TableCell className="text-right">
+                                <Button size="sm" variant="outline" onClick={() => openAttemptDetail(a.id)}>
+                                  <Eye className="w-3.5 h-3.5 mr-1" /> Inspect
+                                </Button>
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </div>
+                  )}
+                </CardContent>
+                {resPagination && resPagination.total_pages > 1 && (
+                  <CardFooter className="flex items-center justify-between border-t py-3">
+                    <span className="text-xs text-muted-foreground">
+                      Page {resPagination.page} of {resPagination.total_pages} ({resPagination.total_count} students)
+                    </span>
+                    <div className="flex gap-2">
+                      <Button size="sm" variant="outline" disabled={!resPagination.has_previous} onClick={() => setResPage((p) => p - 1)}>Prev</Button>
+                      <Button size="sm" variant="outline" disabled={!resPagination.has_next} onClick={() => setResPage((p) => p + 1)}>Next</Button>
+                    </div>
+                  </CardFooter>
+                )}
+              </Card>
+            </>
+          )}
+        </TabsContent>
+      </Tabs>
+
+      {/* Individual Student Attempt Scorecard Dialog */}
+      <Dialog open={detailOpen} onOpenChange={setDetailOpen}>
+        <DialogContent className="w-[95vw] max-w-3xl max-h-[85vh] overflow-y-auto rounded-xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Award className="w-5 h-5 text-primary" />
+              Student Scorecard
+            </DialogTitle>
+            <DialogDescription>
+              {detailData?.attempt ? `${detailData.attempt.student_name} (${detailData.attempt.usn})` : "Loading student attempt..."}
+            </DialogDescription>
+          </DialogHeader>
+
+          {detailLoading ? (
+            <SkeletonList items={4} />
+          ) : detailData?.attempt ? (
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                <div className="rounded-lg border p-3 text-center">
+                  <div className="text-xs text-muted-foreground">Net Score</div>
+                  <div className="text-lg font-bold text-primary">{detailData.attempt.net_score} / {detailData.attempt.max_score}</div>
+                </div>
+                <div className="rounded-lg border p-3 text-center">
+                  <div className="text-xs text-muted-foreground">Correct</div>
+                  <div className="text-lg font-bold text-emerald-600">{detailData.attempt.correct_count} <span className="text-xs font-normal">(+{detailData.attempt.positive_marks})</span></div>
+                </div>
+                <div className="rounded-lg border p-3 text-center">
+                  <div className="text-xs text-muted-foreground">Wrong</div>
+                  <div className="text-lg font-bold text-red-500">{detailData.attempt.wrong_count} <span className="text-xs font-normal">(-{detailData.attempt.negative_marks_deducted})</span></div>
+                </div>
+                <div className="rounded-lg border p-3 text-center">
+                  <div className="text-xs text-muted-foreground">Not Marked</div>
+                  <div className="text-lg font-bold text-amber-600 dark:text-amber-400">{detailData.attempt.unattempted_count ?? 0}</div>
+                </div>
+                <div className="rounded-lg border p-3 text-center col-span-2 sm:col-span-1">
+                  <div className="text-xs text-muted-foreground">Tab Switches</div>
+                  <div className="text-lg font-bold">{detailData.attempt.tab_switch_count}</div>
+                </div>
+              </div>
+
+              <MCQMonitoringLogs
+                logs={detailData.attempt.violation_logs}
+                tabSwitchCount={detailData.attempt.tab_switch_count}
+                fullscreenExitCount={detailData.attempt.fullscreen_exit_count}
+              />
+
+              <MCQQuestionBreakdown questions={detailData.questions || []} />
+            </div>
+          ) : null}
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+};
+
+export default HODMCQTests;

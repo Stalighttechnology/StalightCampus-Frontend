@@ -26,6 +26,7 @@ import Chat from "../common/Chat";
 import HodProfile from "../hod/HodProfile";
 import { logoutUser } from "../../utils/authService";
 import StudyMaterial from "../hod/StudyMaterial";
+import HODMCQTests from "../hod/HODMCQTests";
 import PromotionManagement from "../hod/PromotionManagement";
 import AdminFacultyAttendanceView from "../admin/AdminFacultyAttendanceView";
 import HODMyAttendance from "../hod/HODMyAttendance";
@@ -155,6 +156,7 @@ const HODDashboard = ({ user, setPage }: HODDashboardProps) => {
       'proctors': 'proctors',
       'chat': 'chat',
       'study-materials': 'study-materials',
+      'mcq-tests': 'mcq-tests',
       'scan-student-info': 'scan-student-info',
       'hod-profile': 'hod-profile',
       'qp-approvals': 'qp-approvals',
@@ -220,6 +222,7 @@ const HODDashboard = ({ user, setPage }: HODDashboardProps) => {
       'proctors': '/hod/proctors',
       'chat': '/hod/chat',
       'study-materials': '/hod/study-materials',
+      'mcq-tests': '/hod/mcq-tests',
       'scan-student-info': '/hod/scan-student-info',
       'hod-profile': '/hod/hod-profile',
       'qp-approvals': '/hod/qp-approvals',
@@ -315,6 +318,8 @@ const HODDashboard = ({ user, setPage }: HODDashboardProps) => {
         return <Chat role="hod" />;
       case "study-materials":
         return <StudyMaterial />;
+      case "mcq-tests":
+        return <HODMCQTests />;
       case "scan-student-info":
         return <StudentInfoScanner />;
       case "alumni-directory":

@@ -561,6 +561,15 @@ const AppContent = () => {
             </ProtectedRoute>
           } />
 
+          <Route path="/student-mcq-tests" element={
+            <ProtectedRoute allowedRoles={["student"]}>
+              <>
+                <StudentDashboard user={userData} setPage={() => { }} />
+                {shouldShowFloatingAssistant() && <FloatingAssistant />}
+              </>
+            </ProtectedRoute>
+          } />
+
           <Route path="/student-syllabus" element={
             <ProtectedRoute allowedRoles={["student", "parent"]}>
               <>
