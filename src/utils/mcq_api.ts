@@ -10,8 +10,13 @@ const jsonHeaders = () => ({
 
 // ─── HOD MCQ APIs ─────────────────────────────────────────────────────────────
 
-export const fetchHODMCQMetadata = () =>
-  fetchWithTokenRefresh(`${API_BASE}/hod/mcq-tests/metadata/`, { headers: jsonHeaders() }).then((r) => r.json());
+export const fetchHODMCQMetadata = (params?: { branch_id?: string | number; semester_id?: string | number }) => {
+  const qs = new URLSearchParams();
+  if (params?.branch_id) qs.set("branch_id", String(params.branch_id));
+  if (params?.semester_id) qs.set("semester_id", String(params.semester_id));
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return fetchWithTokenRefresh(`${API_BASE}/hod/mcq-tests/metadata/${suffix}`, { headers: jsonHeaders() }).then((r) => r.json());
+};
 
 export const fetchHODMCQTests = (params: Record<string, string | number>) => {
   const qs = new URLSearchParams();

@@ -75,10 +75,14 @@ const HODMCQTests: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<"history" | "create" | "results">("history");
 
-  // Metadata
+  // Progressive Metadata + per-semester cache
+  const [branches, setBranches] = useState<any[]>([]);
+  const [selectedBranch, setSelectedBranch] = useState("");
   const [semesters, setSemesters] = useState<any[]>([]);
   const [sections, setSections] = useState<any[]>([]);
   const [subjects, setSubjects] = useState<any[]>([]);
+  const semCacheRef = React.useRef<Record<string, { sections: any[]; subjects: any[] }>>({});
+  const skipNextBranchFetchRef = React.useRef(false);
 
   // History list & filters
   const [tests, setTests] = useState<any[]>([]);
@@ -124,26 +128,99 @@ const HODMCQTests: React.FC = () => {
   const [resSearch, setResSearch] = useState("");
   const [resStatus, setResStatus] = useState("all");
   const [resSection, setResSection] = useState("all");
+  const [resWindowMode, setResWindowMode] = useState("all");
 
   // Student drill-down modal
   const [detailOpen, setDetailOpen] = useState(false);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailData, setDetailData] = useState<any>(null);
 
+  // Step 1: Load branches (and semesters in 1 call if HOD has a single branch)
   useEffect(() => {
     (async () => {
       try {
         const res = await fetchHODMCQMetadata();
         if (res.success) {
-          setSemesters(res.semesters || []);
-          setSections(res.sections || []);
-          setSubjects(res.subjects || []);
+          const branchList = res.branches || [];
+          setBranches(branchList);
+          if (res.semesters?.length) {
+            setSemesters(res.semesters);
+          }
+          if (branchList.length === 1) {
+            if (res.semesters?.length) {
+              skipNextBranchFetchRef.current = true;
+            }
+            setSelectedBranch(String(branchList[0].id));
+          }
         }
       } catch {
         toast({ variant: "destructive", title: "Error", description: "Failed to load academic metadata." });
       }
     })();
   }, []);
+
+  // Step 2: Load semesters only when switching branches (multi-branch HODs)
+  useEffect(() => {
+    if (!selectedBranch) {
+      setSemesters([]);
+      return;
+    }
+    if (skipNextBranchFetchRef.current) {
+      skipNextBranchFetchRef.current = false;
+      return;
+    }
+    (async () => {
+      try {
+        const res = await fetchHODMCQMetadata({ branch_id: selectedBranch });
+        if (res.success) {
+          setSemesters(res.semesters || []);
+        }
+      } catch {
+        toast({ variant: "destructive", title: "Error", description: `Failed to load ${semTerm.toLowerCase()}s.` });
+      }
+    })();
+  }, [selectedBranch]);
+
+  // Step 3: Progressively load & cache sections + subjects for the active semester only
+  const activeSemesterId =
+    activeTab === "create"
+      ? selectedSem
+      : activeTab === "results" && selectedTest?.semester_id
+        ? String(selectedTest.semester_id)
+        : filterSem !== "all"
+          ? filterSem
+          : "";
+
+  useEffect(() => {
+    if (!activeSemesterId) {
+      setSections([]);
+      setSubjects([]);
+      return;
+    }
+    const cached = semCacheRef.current[activeSemesterId];
+    if (cached) {
+      setSections(cached.sections);
+      setSubjects(cached.subjects);
+      return;
+    }
+    (async () => {
+      try {
+        const res = await fetchHODMCQMetadata({
+          branch_id: selectedBranch || undefined,
+          semester_id: activeSemesterId,
+        });
+        if (res.success) {
+          const nextSec = res.sections || [];
+          const nextSub = res.subjects || [];
+          semCacheRef.current[activeSemesterId] = { sections: nextSec, subjects: nextSub };
+          setSections(nextSec);
+          setSubjects(nextSub);
+        }
+      } catch {
+        // Ignore transient filter fetch error
+      }
+    })();
+  }, [activeSemesterId, selectedBranch]);
 
   const loadTests = useCallback(async () => {
     setLoadingTests(true);
@@ -179,6 +256,7 @@ const HODMCQTests: React.FC = () => {
         page_size: 15,
         status: resStatus,
         section_id: resSection,
+        window_mode: resWindowMode,
         search: resSearch,
       });
       if (res.success) {
@@ -188,7 +266,7 @@ const HODMCQTests: React.FC = () => {
     } finally {
       setLoadingResults(false);
     }
-  }, [selectedTest, resPage, resStatus, resSection, resSearch]);
+  }, [selectedTest, resPage, resStatus, resSection, resWindowMode, resSearch]);
 
   useEffect(() => {
     if (activeTab === "results" && selectedTest) loadResults();
@@ -268,6 +346,7 @@ const HODMCQTests: React.FC = () => {
       setTitle(t.title || "");
       setDescription(t.description || "");
       setExamPattern(t.exam_pattern || "custom");
+      if (t.branch_id) setSelectedBranch(String(t.branch_id));
       setSelectedSem(t.semester_id ? String(t.semester_id) : "");
       setSelectedSection(t.section_id ? String(t.section_id) : "all");
       setSelectedSubject(t.subject_id ? String(t.subject_id) : "");
@@ -423,7 +502,7 @@ const HODMCQTests: React.FC = () => {
       </div>
 
       <Tabs value={activeTab} onValueChange={(v: any) => setActiveTab(v)} className="w-full">
-        <TabsList className="w-full sm:w-auto flex flex-wrap h-auto justify-start gap-1">
+        <TabsList className="inline-flex h-auto flex-wrap max-w-full">
           <TabsTrigger value="history">Test History</TabsTrigger>
           <TabsTrigger value="create">{editingTestId ? "Edit Test" : "Create New Test"}</TabsTrigger>
           {selectedTest && <TabsTrigger value="results" className="max-w-[220px] truncate">Results: {selectedTest.title}</TabsTrigger>}
@@ -435,7 +514,7 @@ const HODMCQTests: React.FC = () => {
             <CardHeader className="pb-3">
               <CardTitle className="text-base">Filter Tests</CardTitle>
             </CardHeader>
-            <CardContent className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+            <CardContent className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3">
               <div className="relative">
                 <Search className="w-4 h-4 absolute left-3 top-3 text-muted-foreground" />
                 <Input
@@ -458,8 +537,8 @@ const HODMCQTests: React.FC = () => {
                 </SelectContent>
               </Select>
 
-              <Select value={filterSubject} onValueChange={(v) => { setFilterSubject(v); setPage(1); }}>
-                <SelectTrigger><SelectValue placeholder="All Subjects" /></SelectTrigger>
+              <Select value={filterSubject} onValueChange={(v) => { setFilterSubject(v); setPage(1); }} disabled={filterSem === "all"}>
+                <SelectTrigger><SelectValue placeholder={filterSem === "all" ? `Select ${semTerm} first` : "All Subjects"} /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">All Subjects</SelectItem>
                   {filteredHistorySubjects.map((sub) => (
@@ -503,88 +582,146 @@ const HODMCQTests: React.FC = () => {
                   <p className="text-xs mt-1">Create a new NEET/JEE or custom MCQ test to get started.</p>
                 </div>
               ) : (
-                <div className="overflow-x-auto">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Test Title &amp; Subject</TableHead>
-                        <TableHead>{semTerm} / Sec</TableHead>
-                        <TableHead>Marking</TableHead>
-                        <TableHead>Monitoring</TableHead>
-                        <TableHead>Attempts &amp; Avg</TableHead>
-                        <TableHead>Status</TableHead>
-                        <TableHead className="text-right">Actions</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {tests.map((t) => (
-                        <TableRow key={t.id}>
-                          <TableCell>
-                            <div className="font-semibold">{t.title}</div>
+                <>
+                  {/* Mobile & Tablet Card View */}
+                  <div className="xl:hidden divide-y">
+                    {tests.map((t) => (
+                      <div key={t.id} className="p-4 space-y-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="font-semibold text-base truncate">{t.title}</div>
                             <div className="text-xs text-muted-foreground">
                               {t.subject_name} ({t.subject_code}) · {t.total_questions} Qs · {t.duration_minutes}m
                             </div>
-                          </TableCell>
-                          <TableCell>
-                            <div className="text-sm font-medium">{semTerm} {t.semester_number}</div>
-                            <div className="text-xs text-muted-foreground">{t.section_name}</div>
-                          </TableCell>
-                          <TableCell>
-                            <Badge variant="outline" className="uppercase mr-1">{t.exam_pattern}</Badge>
-                            <span className="text-xs font-medium text-emerald-600">+{t.marks_per_question}</span>
-                            {" / "}
-                            <span className="text-xs font-medium text-red-500">-{t.negative_marks}</span>
-                          </TableCell>
-                          <TableCell>
-                            {t.enable_monitoring ? (
-                              <Badge variant="secondary" className="gap-1 text-xs">
-                                <ShieldCheck className="w-3 h-3 text-primary" />
-                                Max {t.max_tab_switches} tabs
-                              </Badge>
-                            ) : (
-                              <span className="text-xs text-muted-foreground">Off</span>
-                            )}
-                          </TableCell>
-                          <TableCell>
-                            <div className="text-xs font-medium">{t.submitted_count} / {t.attempt_count} submitted</div>
-                            <div className="text-xs text-muted-foreground">Avg: {t.avg_score} / {t.max_score}</div>
-                          </TableCell>
-                          <TableCell>
-                            <Badge variant={t.status === "published" ? "default" : t.status === "closed" ? "secondary" : "outline"} className="capitalize">
-                              {t.status}
+                          </div>
+                          <Badge variant={t.status === "published" ? "default" : t.status === "closed" ? "secondary" : "outline"} className="capitalize whitespace-nowrap shrink-0">
+                            {t.status}
+                          </Badge>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          <Badge variant="outline" className="whitespace-nowrap">
+                            {semTerm} {t.semester_number} · {t.section_name}
+                          </Badge>
+                          <Badge variant="outline" className="uppercase whitespace-nowrap">
+                            {t.exam_pattern} (+{t.marks_per_question} / -{t.negative_marks})
+                          </Badge>
+                          {t.enable_monitoring && (
+                            <Badge variant="secondary" className="gap-1 whitespace-nowrap">
+                              <ShieldCheck className="w-3 h-3 text-primary" />
+                              Max {t.max_tab_switches} warnings
                             </Badge>
-                          </TableCell>
-                          <TableCell className="text-right space-x-1 whitespace-nowrap">
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              disabled={loadingEdit}
-                              onClick={() => handleEditTest(t.id)}
-                            >
-                              <Pencil className="w-3.5 h-3.5 mr-1" /> Edit
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => { setSelectedTest(t); setResPage(1); setActiveTab("results"); }}
-                            >
-                              <Eye className="w-3.5 h-3.5 mr-1" /> Results
-                            </Button>
-                            {t.status === "draft" && (
-                              <Button size="sm" onClick={() => handleStatusChange(t.id, "published")}>Publish</Button>
-                            )}
-                            {t.status === "published" && (
-                              <Button size="sm" variant="secondary" onClick={() => handleStatusChange(t.id, "closed")}>Close</Button>
-                            )}
-                            <Button size="sm" variant="ghost" className="text-destructive" onClick={() => handleDeleteTest(t.id)}>
-                              <Trash2 className="w-4 h-4" />
-                            </Button>
-                          </TableCell>
+                          )}
+                          <span className="text-muted-foreground whitespace-nowrap">
+                            {t.submitted_count}/{t.attempt_count} submitted · Avg: <b>{t.avg_score}/{t.max_score}</b>
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          <Button size="sm" variant="outline" disabled={loadingEdit} onClick={() => handleEditTest(t.id)}>
+                            <Pencil className="w-3.5 h-3.5 mr-1" /> Edit
+                          </Button>
+                          <Button size="sm" variant="outline" onClick={() => { setSelectedTest(t); setResPage(1); setActiveTab("results"); }}>
+                            <Eye className="w-3.5 h-3.5 mr-1" /> Results
+                          </Button>
+                          {t.status === "draft" && (
+                            <Button size="sm" onClick={() => handleStatusChange(t.id, "published")}>Publish</Button>
+                          )}
+                          {t.status === "published" && (
+                            <Button size="sm" variant="secondary" onClick={() => handleStatusChange(t.id, "closed")}>Close</Button>
+                          )}
+                          <Button size="sm" variant="ghost" className="text-destructive ml-auto" onClick={() => handleDeleteTest(t.id)}>
+                            <Trash2 className="w-4 h-4" />
+                          </Button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Wide Desktop Table View */}
+                  <div className="hidden xl:block overflow-x-auto">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Test Title &amp; Subject</TableHead>
+                          <TableHead className="whitespace-nowrap">{semTerm} / Sec</TableHead>
+                          <TableHead className="whitespace-nowrap">Marking</TableHead>
+                          <TableHead className="whitespace-nowrap">Monitoring</TableHead>
+                          <TableHead className="whitespace-nowrap">Attempts &amp; Avg</TableHead>
+                          <TableHead className="whitespace-nowrap">Status</TableHead>
+                          <TableHead className="text-right whitespace-nowrap">Actions</TableHead>
                         </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </div>
+                      </TableHeader>
+                      <TableBody>
+                        {tests.map((t) => (
+                          <TableRow key={t.id}>
+                            <TableCell>
+                              <div className="font-semibold">{t.title}</div>
+                              <div className="text-xs text-muted-foreground">
+                                {t.subject_name} ({t.subject_code}) · {t.total_questions} Qs · {t.duration_minutes}m
+                              </div>
+                            </TableCell>
+                            <TableCell className="whitespace-nowrap">
+                              <div className="text-sm font-medium">{semTerm} {t.semester_number}</div>
+                              <div className="text-xs text-muted-foreground">{t.section_name}</div>
+                            </TableCell>
+                            <TableCell className="whitespace-nowrap">
+                              <Badge variant="outline" className="uppercase mr-1">{t.exam_pattern}</Badge>
+                              <span className="text-xs font-medium text-emerald-600">+{t.marks_per_question}</span>
+                              {" / "}
+                              <span className="text-xs font-medium text-red-500">-{t.negative_marks}</span>
+                            </TableCell>
+                            <TableCell className="whitespace-nowrap">
+                              {t.enable_monitoring ? (
+                                <Badge variant="secondary" className="gap-1 text-xs whitespace-nowrap">
+                                  <ShieldCheck className="w-3 h-3 text-primary" />
+                                  Max {t.max_tab_switches} warnings
+                                </Badge>
+                              ) : (
+                                <span className="text-xs text-muted-foreground">Off</span>
+                              )}
+                            </TableCell>
+                            <TableCell className="whitespace-nowrap">
+                              <div className="text-xs font-medium">{t.submitted_count} / {t.attempt_count} submitted</div>
+                              <div className="text-xs text-muted-foreground">Avg: {t.avg_score} / {t.max_score}</div>
+                            </TableCell>
+                            <TableCell className="whitespace-nowrap">
+                              <Badge variant={t.status === "published" ? "default" : t.status === "closed" ? "secondary" : "outline"} className="capitalize whitespace-nowrap">
+                                {t.status}
+                              </Badge>
+                            </TableCell>
+                            <TableCell className="text-right space-x-1 whitespace-nowrap">
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={loadingEdit}
+                                onClick={() => handleEditTest(t.id)}
+                              >
+                                <Pencil className="w-3.5 h-3.5 mr-1" /> Edit
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => { setSelectedTest(t); setResPage(1); setActiveTab("results"); }}
+                              >
+                                <Eye className="w-3.5 h-3.5 mr-1" /> Results
+                              </Button>
+                              {t.status === "draft" && (
+                                <Button size="sm" onClick={() => handleStatusChange(t.id, "published")}>Publish</Button>
+                              )}
+                              {t.status === "published" && (
+                                <Button size="sm" variant="secondary" onClick={() => handleStatusChange(t.id, "closed")}>Close</Button>
+                              )}
+                              <Button size="sm" variant="ghost" className="text-destructive" onClick={() => handleDeleteTest(t.id)}>
+                                <Trash2 className="w-4 h-4" />
+                              </Button>
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                </>
               )}
             </CardContent>
             {pagination && pagination.total_pages > 1 && (
@@ -634,9 +771,23 @@ const HODMCQTests: React.FC = () => {
                   <Input placeholder="e.g., Physics Unit Test 1 (NEET)" value={title} onChange={(e) => setTitle(e.target.value)} />
                 </div>
 
+                {branches.length > 1 && (
+                  <div className="space-y-1.5">
+                    <Label>Branch / Department *</Label>
+                    <Select value={selectedBranch} onValueChange={(v) => { setSelectedBranch(v); setSelectedSem(""); setSelectedSubject(""); setSelectedSection("all"); }}>
+                      <SelectTrigger><SelectValue placeholder="Select Branch" /></SelectTrigger>
+                      <SelectContent>
+                        {branches.map((b) => (
+                          <SelectItem key={b.id} value={String(b.id)}>{b.name}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
+
                 <div className="space-y-1.5">
                   <Label>{semTerm} / PUC Year *</Label>
-                  <Select value={selectedSem} onValueChange={(v) => { setSelectedSem(v); setSelectedSubject(""); setSelectedSection("all"); }}>
+                  <Select value={selectedSem} onValueChange={(v) => { setSelectedSem(v); setSelectedSubject(""); setSelectedSection("all"); }} disabled={!selectedBranch && branches.length > 1}>
                     <SelectTrigger><SelectValue placeholder={`Select ${semTerm}`} /></SelectTrigger>
                     <SelectContent>
                       {semesters.map((s) => (
@@ -814,18 +965,18 @@ const HODMCQTests: React.FC = () => {
                 <Button variant="outline" size="sm" onClick={() => setActiveTab("history")}>
                   <ArrowLeft className="w-4 h-4 mr-1" /> Back to Tests
                 </Button>
-                <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                  <Badge variant="outline">{semTerm} {selectedTest.semester_number}</Badge>
-                  <Badge variant="outline">{selectedTest.subject_name}</Badge>
-                  <Badge variant="outline">+{selectedTest.marks_per_question} / -{selectedTest.negative_marks}</Badge>
+                <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                  <Badge variant="outline" className="whitespace-nowrap">{semTerm} {selectedTest.semester_number}</Badge>
+                  <Badge variant="outline" className="whitespace-nowrap">{selectedTest.subject_name}</Badge>
+                  <Badge variant="outline" className="whitespace-nowrap">+{selectedTest.marks_per_question} / -{selectedTest.negative_marks}</Badge>
                 </div>
               </div>
 
               <Card className={cardCls}>
-                <CardContent className="p-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <CardContent className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   <div className="relative">
                     <Search className="w-4 h-4 absolute left-3 top-3 text-muted-foreground" />
-                    <Input placeholder="Search student name or USN..." className="pl-9" value={resSearch} onChange={(e) => { setResSearch(e.target.value); setResPage(1); }} />
+                    <Input placeholder="Search student or USN..." className="pl-9" value={resSearch} onChange={(e) => { setResSearch(e.target.value); setResPage(1); }} />
                   </div>
                   <Select value={resStatus} onValueChange={(v) => { setResStatus(v); setResPage(1); }}>
                     <SelectTrigger><SelectValue placeholder="All Statuses" /></SelectTrigger>
@@ -834,6 +985,14 @@ const HODMCQTests: React.FC = () => {
                       <SelectItem value="submitted">Submitted</SelectItem>
                       <SelectItem value="auto_submitted">Auto Submitted</SelectItem>
                       <SelectItem value="in_progress">In Progress</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <Select value={resWindowMode} onValueChange={(v) => { setResWindowMode(v); setResPage(1); }}>
+                    <SelectTrigger><SelectValue placeholder="All Windows" /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All Attempt Windows</SelectItem>
+                      <SelectItem value="in_window">In Window (On Time)</SelectItem>
+                      <SelectItem value="after_window">Taken After Window</SelectItem>
                     </SelectContent>
                   </Select>
                   <Select value={resSection} onValueChange={(v) => { setResSection(v); setResPage(1); }}>
@@ -860,75 +1019,151 @@ const HODMCQTests: React.FC = () => {
                       <p>No student attempts recorded yet.</p>
                     </div>
                   ) : (
-                    <div className="overflow-x-auto">
-                      <Table>
-                        <TableHeader>
-                          <TableRow>
-                            <TableHead>Student</TableHead>
-                            <TableHead>Sec</TableHead>
-                            <TableHead>Status</TableHead>
-                            <TableHead>C / W / U</TableHead>
-                            <TableHead>Deduction</TableHead>
-                            <TableHead>Net Score</TableHead>
-                            <TableHead>Violations</TableHead>
-                            <TableHead className="text-right">Paper</TableHead>
-                          </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                          {attempts.map((a) => (
-                            <TableRow key={a.id}>
-                              <TableCell>
-                                <div className="font-semibold">{a.student_name}</div>
-                                <div className="text-xs text-muted-foreground">{a.usn}</div>
-                              </TableCell>
-                              <TableCell>{a.section_name}</TableCell>
-                              <TableCell>
-                                <Badge variant={a.status === "auto_submitted" ? "destructive" : a.status === "submitted" ? "default" : "secondary"} className="capitalize">
+                    <>
+                      {/* Mobile & Tablet Cards */}
+                      <div className="xl:hidden divide-y">
+                        {attempts.map((a) => (
+                          <div key={a.id} className="p-4 space-y-3">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="font-semibold truncate">{a.student_name}</div>
+                                <div className="text-xs text-muted-foreground">{a.usn} · Sec {a.section_name}</div>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1 justify-end shrink-0">
+                                <Badge variant={a.status === "auto_submitted" ? "destructive" : a.status === "submitted" ? "default" : "secondary"} className="capitalize whitespace-nowrap">
                                   {a.status.replace("_", " ")}
                                 </Badge>
-                              </TableCell>
-                              <TableCell className="text-xs">
-                                <span className="text-emerald-600 font-semibold">{a.correct_count}</span> /{" "}
-                                <span className="text-red-500 font-semibold">{a.wrong_count}</span> /{" "}
-                                <span className="text-muted-foreground">{a.unattempted_count}</span>
-                              </TableCell>
-                              <TableCell className="text-xs text-red-500 font-medium">-{a.negative_marks_deducted}</TableCell>
-                              <TableCell className="font-bold">
-                                {a.net_score} / {a.max_score} <span className="text-xs font-normal text-muted-foreground">({a.percentage}%)</span>
-                              </TableCell>
-                              <TableCell>
+                                {a.taken_after_window && (
+                                  <Badge variant="outline" className="border-amber-500/60 bg-amber-500/10 text-amber-700 dark:text-amber-300 text-[10px] whitespace-nowrap">
+                                    After Window
+                                  </Badge>
+                                )}
+                              </div>
+                            </div>
+                            <div className="grid grid-cols-2 gap-2 text-xs">
+                              <div className="rounded border p-2">
+                                <div className="text-muted-foreground">Net Score</div>
+                                <div className="font-bold whitespace-nowrap">{a.net_score} / {a.max_score} ({a.percentage}%)</div>
+                              </div>
+                              <div className="rounded border p-2">
+                                <div className="text-muted-foreground">C / W / U</div>
+                                <div className="whitespace-nowrap">
+                                  <span className="text-emerald-600 font-semibold">{a.correct_count}</span> /{" "}
+                                  <span className="text-red-500 font-semibold">{a.wrong_count}</span> /{" "}
+                                  <span className="text-muted-foreground">{a.unattempted_count}</span>
+                                </div>
+                              </div>
+                            </div>
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap gap-1">
                                 {(a.violation_count || a.tab_switch_count || a.fullscreen_exit_count) > 0 ? (
-                                  <div className="flex flex-wrap gap-1">
+                                  <>
                                     {(a.tab_warnings ?? (a.tab_switch_count || 0) + (a.fullscreen_exit_count || 0)) > 0 && (
-                                      <Badge variant="destructive" className="text-[10px] gap-1">
+                                      <Badge variant="destructive" className="text-[10px] gap-1 whitespace-nowrap">
                                         <AlertTriangle className="w-2.5 h-2.5" /> Tab: {a.tab_warnings ?? (a.tab_switch_count || 0) + (a.fullscreen_exit_count || 0)}
                                       </Badge>
                                     )}
                                     {(a.mic_warnings || 0) > 0 && (
-                                      <Badge variant="outline" className="text-[10px] border-amber-500/60 text-amber-700 dark:text-amber-300">
+                                      <Badge variant="outline" className="text-[10px] border-amber-500/60 text-amber-700 dark:text-amber-300 whitespace-nowrap">
                                         Mic: {a.mic_warnings}
                                       </Badge>
                                     )}
                                     {(a.camera_warnings || 0) > 0 && (
-                                      <Badge variant="outline" className="text-[10px] border-purple-500/60 text-purple-600 dark:text-purple-400">
+                                      <Badge variant="outline" className="text-[10px] border-purple-500/60 text-purple-600 dark:text-purple-400 whitespace-nowrap">
                                         Cam: {a.camera_warnings}
                                       </Badge>
                                     )}
-                                  </div>
+                                  </>
                                 ) : (
                                   <span className="text-xs text-emerald-600">Clean</span>
                                 )}
-                              </TableCell>
-                              <TableCell className="text-right">
-                                <Button size="sm" variant="outline" onClick={() => openAttemptDetail(a.id)}>
-                                  <Eye className="w-3.5 h-3.5 mr-1" /> Inspect
-                                </Button>
-                              </TableCell>
+                              </div>
+                              <Button size="sm" variant="outline" className="whitespace-nowrap" onClick={() => openAttemptDetail(a.id)}>
+                                <Eye className="w-3.5 h-3.5 mr-1" /> Inspect
+                              </Button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+
+                      {/* Desktop Table */}
+                      <div className="hidden xl:block overflow-x-auto">
+                        <Table>
+                          <TableHeader>
+                            <TableRow>
+                              <TableHead className="whitespace-nowrap">Student</TableHead>
+                              <TableHead className="whitespace-nowrap">Sec</TableHead>
+                              <TableHead className="whitespace-nowrap">Status</TableHead>
+                              <TableHead className="whitespace-nowrap">C / W / U</TableHead>
+                              <TableHead className="whitespace-nowrap">Deduction</TableHead>
+                              <TableHead className="whitespace-nowrap">Net Score</TableHead>
+                              <TableHead className="whitespace-nowrap">Violations</TableHead>
+                              <TableHead className="text-right whitespace-nowrap">Paper</TableHead>
                             </TableRow>
-                          ))}
-                        </TableBody>
-                      </Table>
-                    </div>
+                          </TableHeader>
+                          <TableBody>
+                            {attempts.map((a) => (
+                              <TableRow key={a.id}>
+                                <TableCell className="whitespace-nowrap">
+                                  <div className="font-semibold">{a.student_name}</div>
+                                  <div className="text-xs text-muted-foreground">{a.usn}</div>
+                                </TableCell>
+                                <TableCell className="whitespace-nowrap">{a.section_name}</TableCell>
+                                <TableCell className="whitespace-nowrap">
+                                  <div className="flex items-center gap-1.5">
+                                    <Badge variant={a.status === "auto_submitted" ? "destructive" : a.status === "submitted" ? "default" : "secondary"} className="capitalize whitespace-nowrap">
+                                      {a.status.replace("_", " ")}
+                                    </Badge>
+                                    {a.taken_after_window && (
+                                      <Badge variant="outline" className="border-amber-500/60 bg-amber-500/10 text-amber-700 dark:text-amber-300 text-[10px] whitespace-nowrap">
+                                        After Window
+                                      </Badge>
+                                    )}
+                                  </div>
+                                </TableCell>
+                                <TableCell className="text-xs whitespace-nowrap">
+                                  <span className="text-emerald-600 font-semibold">{a.correct_count}</span> /{" "}
+                                  <span className="text-red-500 font-semibold">{a.wrong_count}</span> /{" "}
+                                  <span className="text-muted-foreground">{a.unattempted_count}</span>
+                                </TableCell>
+                                <TableCell className="text-xs text-red-500 font-medium whitespace-nowrap">-{a.negative_marks_deducted}</TableCell>
+                                <TableCell className="font-bold whitespace-nowrap">
+                                  {a.net_score} / {a.max_score} <span className="text-xs font-normal text-muted-foreground">({a.percentage}%)</span>
+                                </TableCell>
+                                <TableCell className="whitespace-nowrap">
+                                  {(a.violation_count || a.tab_switch_count || a.fullscreen_exit_count) > 0 ? (
+                                    <div className="flex flex-wrap gap-1">
+                                      {(a.tab_warnings ?? (a.tab_switch_count || 0) + (a.fullscreen_exit_count || 0)) > 0 && (
+                                        <Badge variant="destructive" className="text-[11px] gap-1 whitespace-nowrap">
+                                          <AlertTriangle className="w-3 h-3 shrink-0" /> Tab: {a.tab_warnings ?? (a.tab_switch_count || 0) + (a.fullscreen_exit_count || 0)}
+                                        </Badge>
+                                      )}
+                                      {(a.mic_warnings || 0) > 0 && (
+                                        <Badge variant="outline" className="text-[11px] border-amber-500/60 text-amber-700 dark:text-amber-300 whitespace-nowrap">
+                                          Mic: {a.mic_warnings}
+                                        </Badge>
+                                      )}
+                                      {(a.camera_warnings || 0) > 0 && (
+                                        <Badge variant="outline" className="text-[11px] border-purple-500/60 text-purple-600 dark:text-purple-400 whitespace-nowrap">
+                                          Cam: {a.camera_warnings}
+                                        </Badge>
+                                      )}
+                                    </div>
+                                  ) : (
+                                    <span className="text-xs text-emerald-600">Clean</span>
+                                  )}
+                                </TableCell>
+                                <TableCell className="text-right whitespace-nowrap">
+                                  <Button size="sm" variant="outline" className="whitespace-nowrap" onClick={() => openAttemptDetail(a.id)}>
+                                    <Eye className="w-3.5 h-3.5 mr-1" /> Inspect
+                                  </Button>
+                                </TableCell>
+                              </TableRow>
+                            ))}
+                          </TableBody>
+                        </Table>
+                      </div>
+                    </>
                   )}
                 </CardContent>
                 {resPagination && resPagination.total_pages > 1 && (
@@ -952,9 +1187,14 @@ const HODMCQTests: React.FC = () => {
       <Dialog open={detailOpen} onOpenChange={setDetailOpen}>
         <DialogContent className="w-[95vw] max-w-3xl max-h-[85vh] overflow-y-auto rounded-xl">
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
+            <DialogTitle className="flex flex-wrap items-center gap-2">
               <Award className="w-5 h-5 text-primary" />
               Student Scorecard
+              {detailData?.attempt?.taken_after_window && (
+                <Badge variant="outline" className="border-amber-500/60 bg-amber-500/10 text-amber-700 dark:text-amber-300 text-[11px]">
+                  Taken After Window
+                </Badge>
+              )}
             </DialogTitle>
             <DialogDescription>
               {detailData?.attempt ? `${detailData.attempt.student_name} (${detailData.attempt.usn})` : "Loading student attempt..."}

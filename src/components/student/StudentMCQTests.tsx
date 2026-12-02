@@ -1085,17 +1085,31 @@ const StudentMCQTests: React.FC = () => {
                     </div>
                   )}
                 </CardContent>
-                <CardFooter className="border-t pt-3 flex justify-end gap-2">
+                <CardFooter className="border-t pt-3 flex flex-wrap items-center justify-end gap-2">
                   {isSubmitted ? (
-                    <Button size="sm" variant="outline" onClick={() => handleOpenResult(t.id)}>
-                      <Eye className="w-4 h-4 mr-1" /> View Scorecard
-                    </Button>
-                  ) : windowEnded || t.status !== "published" ? (
-                    <Badge variant="secondary">{windowEnded ? "Window Ended" : "Closed"}</Badge>
+                    <>
+                      {att?.taken_after_window && (
+                        <Badge variant="outline" className="border-amber-500/60 bg-amber-500/10 text-amber-700 dark:text-amber-300 text-[11px]">
+                          After Window
+                        </Badge>
+                      )}
+                      <Button size="sm" variant="outline" onClick={() => handleOpenResult(t.id)}>
+                        <Eye className="w-4 h-4 mr-1" /> View Scorecard
+                      </Button>
+                    </>
                   ) : notStartedYet ? (
                     <Button size="sm" variant="outline" disabled>
                       <Clock className="w-4 h-4 mr-1" /> Not Started
                     </Button>
+                  ) : windowEnded || t.status !== "published" ? (
+                    <>
+                      <Badge variant="outline" className="border-amber-500/60 bg-amber-500/10 text-amber-700 dark:text-amber-300 text-[11px]">
+                        {windowEnded ? "Window Ended" : "Closed"}
+                      </Badge>
+                      <Button size="sm" variant="secondary" onClick={() => setIntroTest(t)}>
+                        <Play className="w-4 h-4 mr-1" /> {att?.status === "in_progress" ? "Resume Practice" : "Practice / Take Late"}
+                      </Button>
+                    </>
                   ) : (
                     <Button size="sm" onClick={() => setIntroTest(t)}>
                       <Play className="w-4 h-4 mr-1" /> {att?.status === "in_progress" ? "Resume Test" : "Start Test"}
@@ -1215,7 +1229,14 @@ const StudentMCQTests: React.FC = () => {
       <Dialog open={resultOpen} onOpenChange={setResultOpen}>
         <DialogContent className="w-[95vw] max-w-3xl max-h-[85vh] overflow-y-auto rounded-xl">
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2"><Award className="w-5 h-5 text-primary" /> Your Scorecard</DialogTitle>
+            <DialogTitle className="flex flex-wrap items-center gap-2">
+              <Award className="w-5 h-5 text-primary" /> Your Scorecard
+              {resultData?.result?.taken_after_window && (
+                <Badge variant="outline" className="border-amber-500/60 bg-amber-500/10 text-amber-700 dark:text-amber-300 text-[11px]">
+                  Taken After Window
+                </Badge>
+              )}
+            </DialogTitle>
             <DialogDescription>{resultData?.test?.title}</DialogDescription>
           </DialogHeader>
           {resultLoading ? (
