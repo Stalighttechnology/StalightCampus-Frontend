@@ -1410,6 +1410,7 @@ export interface GetAttendanceRecordsParams {
   batch_id?: string;
   subject_id?: string;
   lab_batch_id?: string;
+  faculty_id?: string;
   date?: string;
   start_date?: string;
   end_date?: string;
@@ -1432,6 +1433,7 @@ export const getAttendanceRecordsWithSummary = async (params?: GetAttendanceReco
     if (params?.batch_id && params.batch_id !== 'all') queryParams.append('batch_id', params.batch_id);
     if (params?.subject_id && params.subject_id !== 'all') queryParams.append('subject_id', params.subject_id);
     if (params?.lab_batch_id && params.lab_batch_id !== 'all') queryParams.append('lab_batch_id', params.lab_batch_id);
+    if (params?.faculty_id && params.faculty_id !== 'all') queryParams.append('faculty_id', params.faculty_id);
     if (params?.date && params.date !== 'all') queryParams.append('date', params.date);
     if (params?.start_date) queryParams.append('start_date', params.start_date);
     if (params?.end_date) queryParams.append('end_date', params.end_date);

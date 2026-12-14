@@ -111,6 +111,9 @@ interface AttendanceRecordItem {
   status: string;
   lab_batch_id?: number | null;
   lab_batch_name?: string | null;
+  faculty_id?: number | null;
+  faculty_name?: string | null;
+  is_self?: boolean;
   summary: {
     present_count: number;
     absent_count: number;
@@ -171,6 +174,8 @@ interface SessionDateColumn {
   absent_count?: number;
   total_count?: number;
   turnout_percentage?: number;
+  faculty_name?: string | null;
+  is_self?: boolean;
 }
 
 interface ConsolidatedStudentItem {
@@ -227,6 +232,10 @@ const AttendanceRecords = () => {
   // Filter States
   const [selectedSubject, setSelectedSubject] = useState<string>("");
   const [selectedBatch, setSelectedBatch] = useState<string>("");
+  const [selectedFaculty, setSelectedFaculty] = useState<string>("all");
+  const [facultyOptions, setFacultyOptions] = useState<Array<{ id: number; name: string; is_self: boolean; session_count: number }>>([]);
+  const [subjectSelectOpen, setSubjectSelectOpen] = useState<boolean>(false);
+  const pendingOpenSubjectRef = React.useRef<boolean>(false);
   const [startDate, setStartDate] = useState<string>("");
   const [endDate, setEndDate] = useState<string>("");
   const [tempDateRange, setTempDateRange] = useState<DateRange | undefined>(undefined);
@@ -375,7 +384,13 @@ const AttendanceRecords = () => {
       } catch (err) {
         console.error("Failed to load faculty attendance filters", err);
       } finally {
-        if (isMounted) setLoadingBatchSubjects(false);
+        if (isMounted) {
+          setLoadingBatchSubjects(false);
+          if (pendingOpenSubjectRef.current && selectedBatch) {
+            pendingOpenSubjectRef.current = false;
+            setTimeout(() => setSubjectSelectOpen(true), 50);
+          }
+        }
       }
     };
     fetchFilters();
@@ -496,8 +511,12 @@ const AttendanceRecords = () => {
       percentage: number;
     }>();
 
-    // 1. Initialize from available assigned subjects
-    availableAssignedSubjects.forEach((sub) => {
+    // 1. Initialize from available assigned subjects (only selected subject if filtered)
+    const subjectsToInit = selectedSubject && selectedSubject !== "all"
+      ? availableAssignedSubjects.filter((sub) => String(sub.id) === String(selectedSubject))
+      : availableAssignedSubjects;
+
+    subjectsToInit.forEach((sub) => {
       subjectMap.set(String(sub.id), {
         subject_id: sub.id,
         subject_name: sub.name,
@@ -677,9 +696,13 @@ const AttendanceRecords = () => {
   const handleSubjectChange = (val: string) => {
     const newSub = val === "all" ? "" : val;
     setSelectedSubject(newSub);
+    setSelectedFaculty("all");
+    setSubjectSelectOpen(false);
     if (!newSub) {
       setStartDate("");
       setEndDate("");
+    } else {
+      setTimeout(() => setIsDatePickerOpen(true), 80);
     }
     pagination.goToPage(1);
   };
@@ -687,17 +710,20 @@ const AttendanceRecords = () => {
   const handleBatchChange = (val: string) => {
     const newBatch = val === "all" ? "" : val;
     setSelectedBatch(newBatch);
-    if (!newBatch) {
-      setSelectedSubject("");
-      setStartDate("");
-      setEndDate("");
-    }
+    setSelectedSubject("");
+    setSelectedFaculty("all");
+    setFacultyOptions([]);
+    setStartDate("");
+    setEndDate("");
+    pendingOpenSubjectRef.current = Boolean(newBatch);
     pagination.goToPage(1);
   };
 
   const handleResetFilters = () => {
     setSelectedBatch("");
     setSelectedSubject("");
+    setSelectedFaculty("all");
+    setFacultyOptions([]);
     setStartDate("");
     setEndDate("");
     setSearchTerm("");
@@ -826,6 +852,7 @@ const AttendanceRecords = () => {
         page_size: pagination.pageSize,
         subject_id: selectedSubject,
         batch_id: selectedBatch,
+        faculty_id: selectedFaculty,
         start_date: startDate,
         end_date: endDate,
         search: debouncedSearch.trim() || undefined
@@ -834,6 +861,9 @@ const AttendanceRecords = () => {
       if (res.success && res.data) {
         setRecords(res.data);
         pagination.updatePagination(res);
+        if (Array.isArray((res as any).faculty_options)) {
+          setFacultyOptions((res as any).faculty_options);
+        }
         if ((res as any).kpis) {
           setKpiStats((res as any).kpis);
         } else if (filterMeta?.overall) {
@@ -852,7 +882,20 @@ const AttendanceRecords = () => {
     } finally {
       setLoading(false);
     }
-  }, [pagination.page, pagination.pageSize, selectedBatch, selectedSubject, startDate, endDate, debouncedSearch, filterMeta]);
+  }, [pagination.page, pagination.pageSize, selectedBatch, selectedSubject, selectedFaculty, startDate, endDate, debouncedSearch, filterMeta]);
+
+  const handleApplyFilters = () => {
+    setIsDatePickerOpen(false);
+    setSubjectSelectOpen(false);
+    if (debouncedSearch !== searchTerm) {
+      setDebouncedSearch(searchTerm);
+    }
+    if (pagination.page !== 1) {
+      pagination.goToPage(1);
+    } else {
+      fetchRecords();
+    }
+  };
 
   useEffect(() => {
     fetchRecords();
@@ -894,7 +937,9 @@ const AttendanceRecords = () => {
         present_count: r.summary?.present_count ?? 0,
         absent_count: r.summary?.absent_count ?? 0,
         total_count: r.summary?.total_count ?? 0,
-        turnout_percentage: r.summary?.present_percentage ?? (r.summary?.total_count ? Math.round((r.summary.present_count / r.summary.total_count) * 100) : 0)
+        turnout_percentage: r.summary?.present_percentage ?? (r.summary?.total_count ? Math.round((r.summary.present_count / r.summary.total_count) * 100) : 0),
+        faculty_name: r.faculty_name || null,
+        is_self: Boolean(r.is_self)
       };
     });
     setConsolidatedSessions(sessionCols);
@@ -1797,8 +1842,8 @@ const AttendanceRecords = () => {
             </div>
           </div>
 
-          {/* FILTER BAR: Batch, Assigned Subjects, Date Range, Search */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5 mt-3 sm:mt-4">
+          {/* FILTER BAR: Batch, Assigned Subjects, Faculty, Date Range, Search */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 sm:gap-3 mt-3 sm:mt-4">
             
             {/* 1. Batch Select */}
             <div>
@@ -1807,10 +1852,10 @@ const AttendanceRecords = () => {
               </label>
               <Select value={selectedBatch || "all"} onValueChange={handleBatchChange}>
                 <SelectTrigger className="h-9 text-xs">
-                  <SelectValue placeholder="All Batches" />
+                  <SelectValue placeholder="Select Batch" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">All Batches</SelectItem>
+                  <SelectItem value="all">Select Batch</SelectItem>
                   {availableBatches.map((b) => (
                     <SelectItem key={String(b.id)} value={String(b.id)}>
                       {b.name}
@@ -1820,12 +1865,16 @@ const AttendanceRecords = () => {
               </Select>
             </div>
 
-            {/* 2. Subject Select (Disabled until Batch is selected) */}
+            {/* 2. Subject Select (Disabled until Batch is selected, auto-opens) */}
             <div>
               <label className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground block mb-1">
                 Subject {!selectedBatch && <span className="text-[10px] text-amber-500 font-normal lowercase">(choose batch first)</span>}
               </label>
               <Select
+                open={selectedBatch && !loadingBatchSubjects ? subjectSelectOpen : false}
+                onOpenChange={(open) => {
+                  if (selectedBatch && !loadingBatchSubjects) setSubjectSelectOpen(open);
+                }}
                 value={selectedBatch ? (selectedSubject || "all") : "all"}
                 onValueChange={handleSubjectChange}
                 disabled={!selectedBatch || loadingBatchSubjects}
@@ -1837,11 +1886,11 @@ const AttendanceRecords = () => {
                       <span className="truncate">Loading subjects for batch...</span>
                     </div>
                   ) : (
-                    <SelectValue placeholder={!selectedBatch ? "Select Batch First" : "All Subjects (Selected Batch)"} />
+                    <SelectValue placeholder={!selectedBatch ? "Select Batch First" : "Select Subject"} />
                   )}
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">{!selectedBatch ? "Select Batch First" : "All Assigned Subjects"}</SelectItem>
+                  <SelectItem value="all">{!selectedBatch ? "Select Batch First" : "Select Subject"}</SelectItem>
                   {availableAssignedSubjects.map((sub) => (
                     <SelectItem key={sub.id} value={String(sub.id)}>
                       {sub.name} {sub.subject_code ? `(${sub.subject_code})` : ""}
@@ -1957,7 +2006,34 @@ const AttendanceRecords = () => {
               </Popover>
             </div>
 
-            {/* 4. Search Input & Apply Action */}
+            {/* 4. Faculty Filter (All Faculty, Faculty 1, Faculty 2...) */}
+            <div>
+              <label className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground block mb-1">
+                Faculty
+              </label>
+              <Select
+                value={selectedFaculty}
+                onValueChange={(val) => {
+                  setSelectedFaculty(val);
+                  pagination.goToPage(1);
+                }}
+                disabled={!isFilterComplete}
+              >
+                <SelectTrigger className={cn("h-9 text-xs", !isFilterComplete && "opacity-60 cursor-not-allowed bg-muted/40 border-dashed")}>
+                  <SelectValue placeholder="All Faculty" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Faculty</SelectItem>
+                  {facultyOptions.map((f) => (
+                    <SelectItem key={String(f.id)} value={String(f.id)}>
+                      {f.name}{f.is_self ? " (You)" : ""} ({f.session_count})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            {/* 5. Search Input & Apply Action */}
             <div>
               <label className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground block mb-1">
                 Search
@@ -1969,6 +2045,11 @@ const AttendanceRecords = () => {
                     placeholder="Subject, Code, Batch, Section..."
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && isFilterComplete && !loading) {
+                        handleApplyFilters();
+                      }
+                    }}
                     className="pl-10 pr-8 h-9 text-xs"
                   />
                   {searchTerm && (
@@ -1982,7 +2063,7 @@ const AttendanceRecords = () => {
                 </div>
                 <Button
                   size="sm"
-                  onClick={() => fetchRecords()}
+                  onClick={handleApplyFilters}
                   disabled={loading || !isFilterComplete}
                   className="h-9 px-3 text-xs bg-primary text-primary-foreground hover:bg-primary/90 shadow-xs font-medium shrink-0 gap-1.5"
                   title="Apply filters and fetch records"
@@ -2893,6 +2974,16 @@ const AttendanceRecords = () => {
                               <span>{session.dayOfWeek}</span>
                               <span className="font-medium text-foreground">{presCount}P / {absCount}A</span>
                             </div>
+                            {session.faculty_name && (
+                              <span className={cn(
+                                "mt-1 inline-block truncate max-w-[125px] text-[9px] font-semibold px-1.5 py-0.5 rounded-full",
+                                session.is_self
+                                  ? "bg-primary/15 text-primary"
+                                  : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                              )}>
+                                {session.is_self ? "You" : session.faculty_name}
+                              </span>
+                            )}
                           </button>
                         );
                       })}
