@@ -754,26 +754,19 @@ const AttendanceRecords = () => {
   }, [startDate, endDate]);
 
   const handleCalendarSelect = (range: DateRange | undefined) => {
-    // Only update local temporary date range while user is picking dates
-    // DO NOT commit to startDate/endDate or trigger API fetch until Apply is clicked!
     setTempDateRange(range);
-  };
+    if (range?.from && range?.to) {
+      const today = new Date();
+      today.setHours(23, 59, 59, 999);
 
-  const handleApplyDateRange = () => {
-    if (!tempDateRange?.from) return;
-    const today = new Date();
-    today.setHours(23, 59, 59, 999);
+      const fromDate = range.from > today ? today : range.from;
+      const toDate = range.to > today ? today : range.to;
 
-    const fromDate = tempDateRange.from > today ? today : tempDateRange.from;
-    const toDate = tempDateRange.to ? (tempDateRange.to > today ? today : tempDateRange.to) : fromDate;
-
-    const fromStr = format(fromDate, "yyyy-MM-dd");
-    const toStr = format(toDate, "yyyy-MM-dd");
-
-    setStartDate(fromStr);
-    setEndDate(toStr);
-    setIsDatePickerOpen(false);
-    pagination.goToPage(1);
+      setStartDate(format(fromDate, "yyyy-MM-dd"));
+      setEndDate(format(toDate, "yyyy-MM-dd"));
+      setIsDatePickerOpen(false);
+      pagination.goToPage(1);
+    }
   };
 
   const handleClearDateRange = () => {
@@ -1993,14 +1986,9 @@ const AttendanceRecords = () => {
                       <RotateCcw className="w-3 h-3" />
                       Clear Dates
                     </Button>
-                    <Button
-                      size="sm"
-                      disabled={!tempDateRange?.from}
-                      className="text-xs h-7.5 px-3.5 bg-primary text-primary-foreground hover:bg-primary/90 shadow-xs font-medium rounded-lg disabled:opacity-50"
-                      onClick={handleApplyDateRange}
-                    >
-                      Apply
-                    </Button>
+                    <span className="text-[11px] text-muted-foreground italic pr-1">
+                      Select start & end date
+                    </span>
                   </div>
                 </PopoverContent>
               </Popover>
@@ -2033,44 +2021,32 @@ const AttendanceRecords = () => {
               </Select>
             </div>
 
-            {/* 5. Search Input & Apply Action */}
+            {/* 5. Search Input */}
             <div>
               <label className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground block mb-1">
                 Search
               </label>
-              <div className="flex items-center gap-1.5">
-                <div className="relative flex-1">
-                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none" />
-                  <Input
-                    placeholder="Subject, Code, Batch, Section..."
-                    value={searchTerm}
-                    onChange={(e) => setSearchTerm(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && isFilterComplete && !loading) {
-                        handleApplyFilters();
-                      }
-                    }}
-                    className="pl-10 pr-8 h-9 text-xs"
-                  />
-                  {searchTerm && (
-                    <button
-                      onClick={() => setSearchTerm("")}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground text-xs"
-                    >
-                      ×
-                    </button>
-                  )}
-                </div>
-                <Button
-                  size="sm"
-                  onClick={handleApplyFilters}
-                  disabled={loading || !isFilterComplete}
-                  className="h-9 px-3 text-xs bg-primary text-primary-foreground hover:bg-primary/90 shadow-xs font-medium shrink-0 gap-1.5"
-                  title="Apply filters and fetch records"
-                >
-                  {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
-                  <span>Apply</span>
-                </Button>
+              <div className="relative">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none" />
+                <Input
+                  placeholder="Subject, Code, Batch, Section..."
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && isFilterComplete && !loading) {
+                      handleApplyFilters();
+                    }
+                  }}
+                  className="pl-10 pr-8 h-9 text-xs"
+                />
+                {searchTerm && (
+                  <button
+                    onClick={() => setSearchTerm("")}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground text-xs"
+                  >
+                    ×
+                  </button>
+                )}
               </div>
             </div>
 
